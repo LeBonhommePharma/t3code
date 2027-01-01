@@ -1,0 +1,45 @@
+name: Open the Mac app by a double click
+
+# The short check: the owner's line on a Mac with nothing of T3 Code yet, then a plain open.
+on:
+  push:
+    branches: ["build/mac-app"]
+    paths: [".github/workflows/mac-app-open.yml"]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  open:
+    name: Double click (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, macos-15, macos-14]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          sw_vers
+          lp="/Applications/T3 Code (LP unofficial).app"
+          curl -fsSL https://raw.githubusercontent.com/LeBonhommePharma/t3code/0f1e0340a170694844dae4961b461a2228701753/mac-app/install.sh | bash
+          xattr -lr "$lp" 2>/dev/null | grep -c com.apple.quarantine | sed 's/^/files marked as downloaded: /'
+          perl -e 'alarm shift; exec @ARGV' 40 open "$lp"
+          echo "open answered $?"
+          for _ in $(seq 1 30); do [[ -f "$HOME/.t3/userdata/statev2.sqlite" ]] && break; sleep 1; done
+          sleep 10
+          screencapture -x "$RUNNER_TEMP/shot.png"
+          sips -s format jpeg -s formatOptions 50 -Z 1100 "$RUNNER_TEMP/shot.png" --out "$RUNNER_TEMP/shot.jpg" >/dev/null
+          echo "PICTURE double-click"
+          base64 -i "$RUNNER_TEMP/shot.jpg" | fold -w 20000
+          echo "END double-click"
+          if pgrep -f "/T3 Code \\(LP unofficial\\)\\.app/Contents/MacOS/" >/dev/null && lsof -t "$HOME/.t3/userdata/statev2.sqlite" >/dev/null; then
+            echo "PASS  a double click opens it, its server runs and it stays open"
+          else
+            echo "FAIL  a double click opens it"; exit 1
+          fi
