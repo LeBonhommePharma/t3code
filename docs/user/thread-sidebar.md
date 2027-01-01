@@ -47,6 +47,8 @@ Change the rules in **Settings → Threads** or choose the thread title → **Au
 
 Choose **Resume** in an empty composer after reset. If the provider gives a reset time, choose **Resume at reset** or **Snooze until reset**. Set defaults in **Settings → Threads**. Choose **Cancel auto-resume** to stop retries.
 
+To keep working instead of waiting, turn on **Settings → Threads → Continue on another model**. A stopped thread hands off to the **Fallback model**, then to the **Default model** if the fallback runs out too. If you haven’t set a default, that is the model the thread started on. When neither has usage left, it continues on whichever resets first, its own model included. It never moves to another account of the same provider, and choosing **Resume at reset** or cancelling a resume keeps the thread where it is.
+
 - **Delegated work** can wait up to five minutes for a known quota reset. For longer waits, the parent receives the limit and reset time. Settling or archiving the parent prevents automatic retries of its local subagents. A **Resume at reset** choice on the child still applies. Cancel a task you’ve replaced so it stays stopped.
 - **Workflow steps** follow the workflow’s retry policy. You can still choose **Resume at reset** on a specific step.
 

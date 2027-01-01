@@ -565,6 +565,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.autoResumeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads
       ? [gt`Resume after usage limits`]
       : []),
+    ...(settings.switchLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.switchLimitedThreads
+      ? [gt`Continue on another model`]
+      : []),
     ...(settings.snoozeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads
       ? [gt`Snooze until limits reset`]
       : []),
@@ -774,6 +777,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
       autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
+      switchLimitedThreads: DEFAULT_UNIFIED_SETTINGS.switchLimitedThreads,
       snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
       responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
@@ -2280,6 +2284,27 @@ export function ThreadsSettingsPanel() {
       ) : null}
 
       <SettingsSection {...subsection("usage-limits")}>
+        <SettingsRow
+          serverScoped
+          {...setting("switch-limited-threads")}
+          description={gt`When a usage limit stops a thread, continue it on the fallback model. If that runs out too, continue on the default model.`}
+          status={
+            settings.switchLimitedThreads && settings.fallbackModelSelection === null
+              ? gt`No fallback model is set, so only the default model is tried.`
+              : null
+          }
+          settingKeys={["switchLimitedThreads"]}
+          control={
+            <ScopedSwitch
+              settingKeys={["switchLimitedThreads"]}
+              checked={settings.switchLimitedThreads}
+              onCheckedChange={(checked) =>
+                updateSettings({ switchLimitedThreads: Boolean(checked) })
+              }
+              aria-label={gt`Continue on another model`}
+            />
+          }
+        />
         <SettingsRow
           serverScoped
           {...setting("auto-resume-limited-threads")}

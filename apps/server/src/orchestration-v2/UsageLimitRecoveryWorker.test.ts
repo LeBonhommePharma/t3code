@@ -27,6 +27,7 @@ import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
@@ -82,6 +83,7 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
     const workerDeps = Layer.mergeAll(
       baseRuntime,
       observedProjectionStore,
+      ProviderRegistry.layerEmpty,
       Scheduler.layer,
       ServerSettings.layerTest(settings),
     );
@@ -257,6 +259,7 @@ describe("limitRecoveryCommand arming", () => {
         const layerTest = Layer.merge(
           OrchestratorMcpService.layer,
           UsageLimitRecoveryWorker.layer.pipe(
+            Layer.provide(ProviderRegistry.layerEmpty),
             Layer.provide(
               Layer.succeed(Scheduler.Scheduler, {
                 register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>

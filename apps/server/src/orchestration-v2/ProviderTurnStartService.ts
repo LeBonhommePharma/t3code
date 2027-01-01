@@ -3741,7 +3741,11 @@ export const layer: Layer.Layer<
             (hasFullSummary || isForkHistoryOfRewoundRun(handoff)) && !deliveredToTarget(handoff),
         );
       };
+      // Nobody is there to send the message this agent needs, so the server's own resume prompts it.
+      const resumesUnasked =
+        manualResume && session.resumeTurn === undefined && message.creationSource === "server";
       const carriesPendingContext =
+        resumesUnasked ||
         effectiveHandoffs.length > 0 ||
         retryHandoff.handoffs.length > 0 ||
         pendingAttachments(retryHandoff).length > 0 ||
@@ -4087,7 +4091,7 @@ export const layer: Layer.Layer<
                     !turnInput.message.attachments.some((current) => current.id === missed.id),
                 );
           // Like pending history, pending images need a prompt; native resume carries none.
-          const prompted = context !== "" || missedAttachments.length > 0;
+          const prompted = resumesUnasked || context !== "" || missedAttachments.length > 0;
           // A resume that must be prompted still needs a request, or the agent has nothing to do.
           // A resume has no text of its own; any other start may have steers joined to it.
           const ownText = turnInput.resume ? userText : turnInput.message.text;

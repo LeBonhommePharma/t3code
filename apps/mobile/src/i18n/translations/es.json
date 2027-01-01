@@ -8360,6 +8360,8 @@
   "9ac172353573cf85": "Después de cada turno",
   "5d8a9aa50b045cfd": "Los agentes pueden usar el navegador",
   "d81f994524e1e77b": "Los hilos pospuestos solo continúan si la reanudación está activada. Puedes cancelarla en cada hilo.",
+  "0bfdcd5306cfbaf7": "Continuar con otro modelo",
+  "87733841f7018ad8": "El modelo de respaldo y luego el predeterminado",
   "1bf3d8a3564c1e32": "Reanudar hilos",
   "ad399fa86cd0208d": "Cuando se restablezcan sus límites",
   "6298c9b9579753ac": "Posponer hilos",

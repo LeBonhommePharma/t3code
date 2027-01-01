@@ -335,6 +335,7 @@ import {
   limitRecoveryCommand,
   MAX_OVERDUE_ARM_MS,
 } from "./usageLimitRecovery.ts";
+import { maySwitchLimitedThread } from "./usageLimitSwitch.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -9506,7 +9507,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         latestExecutedRun(projection.runs)?.id !== source.id ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
-        projection.runtimeRequests.some((request) => request.status === "pending")
+        projection.runtimeRequests.some((request) => request.status === "pending") ||
+        // The user may have stopped the thread, or chosen what happens to it, since the sweep read it.
+        (command.creationSource === "server" &&
+          (!maySwitchLimitedThread(
+            threadShellFromProjection(projection),
+            DateTime.toEpochMillis(yield* DateTime.now),
+          ) ||
+            (yield* stopReachedRun(command, command.threadId, source.id))))
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,

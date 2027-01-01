@@ -165,6 +165,7 @@ export function AutoSettleSettingsRows(props: {
     patch: Partial<AutoSettleSettings> & {
       autoResumeLimitedThreads?: boolean;
       snoozeLimitedThreads?: boolean;
+      switchLimitedThreads?: boolean;
       sidebarAutoSettleKeepPullRequests?: boolean;
     },
   ) => props.write(patch);
@@ -203,6 +204,7 @@ export function AutoSettleSettingsRows(props: {
     key:
       | "autoResumeLimitedThreads"
       | "snoozeLimitedThreads"
+      | "switchLimitedThreads"
       | "sidebarAutoSettleOnMerge"
       | "sidebarAutoSettleKeepPullRequests",
     icon: ComponentProps<typeof ScopedSwitchRow>["icon"],
@@ -230,6 +232,12 @@ export function AutoSettleSettingsRows(props: {
           title={gt`Usage limits`}
           footer={gt`Snoozed threads continue only if resuming is on. You can cancel a resume in its thread.`}
         >
+          {switchRow(
+            "switchLimitedThreads",
+            "arrow.triangle.2.circlepath",
+            gt`Continue on another model`,
+            gt`The fallback model, then the default`,
+          )}
           {switchRow(
             "autoResumeLimitedThreads",
             "clock",

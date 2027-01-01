@@ -778,6 +778,13 @@ export function ServerSettingsScreen() {
                 )}
               >
                 {switchRow(
+                  "switchLimitedThreads",
+                  "arrow.triangle.2.circlepath",
+                  m(msg("Continue on another model")),
+                  m(msg("The fallback model, then the default")),
+                  autoSettleTargets,
+                )}
+                {switchRow(
                   "autoResumeLimitedThreads",
                   "clock",
                   m(msg("Resume threads")),
