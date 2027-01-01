@@ -1,0 +1,30 @@
+name: Only one T3 Code on the Mac
+
+on:
+  push:
+    branches: ["build/mac-app"]
+    paths: ["mac-app/one-app.sh", ".github/workflows/mac-app-one.yml"]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  one:
+    name: Only one (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [xcode-27, macos-latest, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sw_vers
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/official.zip" \
+            "https://github.com/pingdotgg/t3code/releases/download/v0.1.18/T3-Code-0.1.18-arm64.zip"
+          bash mac-app/one-app.sh "$RUNNER_TEMP/official.zip"

@@ -18,6 +18,9 @@ T3_DATA="$HOME/.t3/userdata"
 APP_PROFILE="$HOME/Library/Application Support/t3code-v2"
 KEEP="$HOME/t3code-lp"
 ORIGINAL="$KEEP/before-lp-build"
+# The official app, once taken out of Applications. Its name there ends in ".kept": both apps have
+# the same identifier, so a copy that still ends in .app is one macOS can open instead of this one.
+OFFICIAL_KEPT="$KEEP/official-app"
 STAMP="$(date +%Y%m%dT%H%M%S)"
 
 say() { printf '%s\n' "$*"; }
@@ -98,6 +101,21 @@ get_zip() {
   return 1
 }
 
+# Copied, not moved: macOS can keep a terminal from moving another developer's app.
+put_official_back() {
+  local kept name
+  for kept in "$OFFICIAL_KEPT"/*.app.kept "$OFFICIAL_KEPT"/*.app; do
+    [[ -d "$kept" ]] || continue
+    name="${kept##*/}"
+    name="${name%.kept}"
+    [[ -d "$APPS/$name" ]] && continue
+    if ! ditto "$kept" "$APPS/$name" || ! codesign --verify --deep --strict "$APPS/$name" 2>/dev/null; then
+      rm -rf "${APPS:?}/$name"
+      return 1
+    fi
+  done
+}
+
 undo() {
   check_closed
   [[ -d "$ORIGINAL" ]] || stop "there is no copy to put back in $ORIGINAL. Nothing was changed."
@@ -118,6 +136,7 @@ undo() {
   fi
   [[ -d "$APPS/$APP_NAME" ]] && mv "$APPS/$APP_NAME" "$aside/"
   mv "$ORIGINAL" "$KEEP/before-lp-build-$STAMP"
+  put_official_back || stop "your data is back as it was, but the official app could not be put back. It is in $OFFICIAL_KEPT."
   say "UNDONE: T3 Code is as it was before the first install. What changed since is kept in $aside."
 }
 
