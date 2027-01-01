@@ -18,8 +18,8 @@ T3_DATA="$HOME/.t3/userdata"
 APP_PROFILE="$HOME/Library/Application Support/t3code-v2"
 KEEP="$HOME/t3code-lp"
 ORIGINAL="$KEEP/before-lp-build"
-# The official app, once taken out of Applications. Its name there ends in ".kept": both apps have
-# the same identifier, so a copy that still ends in .app is one macOS can open instead of this one.
+# The official app, once taken out of Applications, as a zip: both apps have the same identifier,
+# and macOS starts an app from any folder and under any name, so only a zip is sure not to open.
 OFFICIAL_KEPT="$KEEP/official-app"
 STAMP="$(date +%Y%m%dT%H%M%S)"
 
@@ -101,18 +101,22 @@ get_zip() {
   return 1
 }
 
-# Copied, not moved: macOS can keep a terminal from moving another developer's app.
 put_official_back() {
-  local kept name
-  for kept in "$OFFICIAL_KEPT"/*.app.kept "$OFFICIAL_KEPT"/*.app; do
-    [[ -d "$kept" ]] || continue
-    name="${kept##*/}"
-    name="${name%.kept}"
-    [[ -d "$APPS/$name" ]] && continue
-    if ! ditto "$kept" "$APPS/$name" || ! codesign --verify --deep --strict "$APPS/$name" 2>/dev/null; then
-      rm -rf "${APPS:?}/$name"
-      return 1
-    fi
+  local zip look="$OFFICIAL_KEPT/.opening-$STAMP" app name
+  for zip in "$OFFICIAL_KEPT"/*.zip; do
+    [[ -f "$zip" ]] || continue
+    rm -rf "$look"
+    ditto -x -k "$zip" "$look" || { rm -rf "$look"; return 1; }
+    for app in "$look"/*.app; do
+      [[ -d "$app" ]] || continue
+      name="${app##*/}"
+      [[ -d "$APPS/$name" ]] && continue
+      if ! codesign --verify --deep --strict "$app" 2>/dev/null || ! ditto "$app" "$APPS/$name"; then
+        rm -rf "$look"
+        return 1
+      fi
+    done
+    rm -rf "$look"
   done
 }
 

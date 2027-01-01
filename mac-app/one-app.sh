@@ -33,33 +33,56 @@ cp scripts/fixtures/desktop-launch/statev2.sqlite "$HOME/.t3/userdata/statev2.sq
 ditto -x -k "$1" /Applications
 bash "$here/install.sh" || exit 1
 
+register=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+starts() { # path: does opening it start the old app?
+  perl -e 'alarm shift; exec @ARGV' 30 open "$1" 2>&1 | head -2
+  for _ in $(seq 1 15); do pgrep -f "T3 Code \(Beta\)[^/]*/Contents/MacOS/" >/dev/null && break; sleep 1; done
+  if pgrep -f "T3 Code \(Beta\)[^/]*/Contents/MacOS/" >/dev/null; then
+    pkill -f "T3 Code \(Beta\)"; sleep 4; return 0
+  fi
+  return 1
+}
+
+# A Mac learns an app when it is first opened or seen in Finder; a cloud Mac has seen neither yet.
+"$register" -f "$official" "$lp"
 who "both in Applications"
 knows_old && ok "with both there, macOS knows the old one under the same identifier" || bad "expected both"
+starts "$official" && ok "the old one starts" || bad "the old one starts"
 
 mkdir -p "$kept"
 mv "$official" "$kept/"
 who "the old one in the home folder, still ending in .app"
-knows_old && echo "RESULT  a kept .app can still be opened" || echo "RESULT  a kept .app is not known"
+knows_old && echo "RESULT  .app in the home folder: macOS still goes to it" || echo "RESULT  .app in the home folder: macOS no longer goes to it"
+starts "$kept/T3 Code (Beta).app" && echo "RESULT  .app in the home folder: starts when opened" || echo "RESULT  .app in the home folder: does not start"
 
 mv "$kept/T3 Code (Beta).app" "$kept/T3 Code (Beta).app.kept"
 who "the old one in the home folder, ending in .app.kept"
-knows_old && bad "macOS still knows the old one" || ok "macOS knows only this build"
-codesign --verify --deep --strict "$kept/T3 Code (Beta).app.kept" && ok "the kept one is whole" || bad "the kept one is whole"
-perl -e 'alarm shift; exec @ARGV' 20 open "$kept/T3 Code (Beta).app.kept"
-echo "opening it answered $?"
-sleep 5
-pgrep -f "T3 Code \(Beta\)" >/dev/null && bad "the kept one started" || ok "opening the kept one starts nothing"
+knows_old && echo "RESULT  .app.kept: macOS still goes to it" || echo "RESULT  .app.kept: macOS no longer goes to it"
+starts "$kept/T3 Code (Beta).app.kept" && echo "RESULT  .app.kept: starts when opened" || echo "RESULT  .app.kept: does not start"
 
-echo; echo "=== Undo, with the old one out of Applications"
+mv "$kept/T3 Code (Beta).app.kept" "$kept/T3 Code (Beta).app"
+ditto -c -k --sequesterRsrc --keepParent "$kept/T3 Code (Beta).app" "$kept/T3 Code (Beta).app.zip"
+ls -l "$kept"
+mkdir -p "$HOME/.Trash"
+mv "$kept/T3 Code (Beta).app" "$HOME/.Trash/"
+who "the old one as a zip, and its app in the Trash"
+knows_old && echo "RESULT  Trash: macOS still goes to it" || echo "RESULT  Trash: macOS no longer goes to it"
+starts "$HOME/.Trash/T3 Code (Beta).app" && echo "RESULT  Trash: starts when opened" || echo "RESULT  Trash: does not start"
+"$register" -u "$HOME/.Trash/T3 Code (Beta).app"
+who "the same, after macOS is told to forget the one in the Trash"
+knows_old && bad "macOS still knows the old one" || ok "macOS knows only this build"
+
+echo; echo "=== Undo, with the old one kept as a zip"
 bash "$here/install.sh" --undo
 [[ -d "$official" ]] && codesign --verify --deep --strict "$official" && ok "the old one is back in Applications, whole" || bad "the old one is back"
+spctl -a -vv "$official" 2>&1 | head -3
 [[ ! -e "$lp" ]] && ok "this build is out of Applications" || bad "this build is out of Applications"
-[[ -d "$kept/T3 Code (Beta).app.kept" ]] && ok "the kept one stays" || bad "the kept one stays"
+ls -A "$kept"
 perl -e 'alarm shift; exec @ARGV' 40 open "$official"
 for _ in $(seq 1 40); do lsof -t "$HOME/.t3/userdata/statev2.sqlite" >/dev/null 2>&1 && break; sleep 1; done
 lsof -t "$HOME/.t3/userdata/statev2.sqlite" >/dev/null 2>&1 && ok "the old one opens on the data that came back" || bad "the old one opens"
 pkill -f "T3 Code \(Beta\)"
-sleep 3
+sleep 4
 
 echo; echo "=== Undo once more"
 bash "$here/install.sh" --undo && bad "a second undo should stop" || ok "a second undo stops"
