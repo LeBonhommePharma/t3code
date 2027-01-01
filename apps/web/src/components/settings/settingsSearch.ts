@@ -556,6 +556,12 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("usage quota rate limit reset wake recover continue")],
   },
   {
+    id: "switch-limited-threads",
+    title: msg("Continue on another model"),
+    to: "/settings/threads",
+    searchTerms: [msg("usage quota rate limit switch handoff fallback provider plan")],
+  },
+  {
     id: "auto-resume-limited-threads",
     title: msg("Resume after usage limits"),
     to: "/settings/threads",
@@ -1898,7 +1904,7 @@ const SETTINGS_SUBSECTIONS = {
   },
   "usage-limits": {
     title: msg("Usage limits"),
-    rows: ["auto-resume-limited-threads", "snooze-limited-threads"],
+    rows: ["switch-limited-threads", "auto-resume-limited-threads", "snooze-limited-threads"],
   },
   "auto-settle": {
     title: msg("Auto-settle"),

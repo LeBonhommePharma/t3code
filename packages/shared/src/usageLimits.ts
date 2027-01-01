@@ -153,6 +153,28 @@ export function exhaustedUsageWindow(
   }
 }
 
+/** Whether a turn can start on `selection` now: its agent is ready, allowed in the project and not out of usage. */
+export function canStartOnSelection(input: {
+  readonly selection: ModelSelection;
+  readonly providers: readonly ServerProvider[];
+  readonly now: number;
+  readonly settings?: ServerSettings | undefined;
+  readonly projectId?: ProjectId | null | undefined;
+}): boolean {
+  const { selection, settings } = input;
+  const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
+  return (
+    provider !== undefined &&
+    provider.enabled &&
+    provider.installed &&
+    provider.auth.status !== "unauthenticated" &&
+    isProviderAvailable(provider) &&
+    !exhaustedUsageWindow(provider, input.now, selection.model) &&
+    (settings === undefined ||
+      resolveProjectProviderInstanceEnabled(settings, input.projectId ?? null, provider.instanceId))
+  );
+}
+
 export function resolveNewThreadModelSelection(input: {
   readonly defaultSelection: ModelSelection | null;
   readonly explicitSelection?: ModelSelection | null;
@@ -167,23 +189,10 @@ export function resolveNewThreadModelSelection(input: {
   if (input.explicitSelection || !selection || !input.fallbackSelection) return unchanged;
   const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
   const window = exhaustedUsageWindow(provider, input.now, selection.model);
-  const fallback = input.providers.find(
-    (entry) => entry.instanceId === input.fallbackSelection?.instanceId,
-  );
   if (
     !provider ||
     !window ||
-    !fallback?.enabled ||
-    !fallback.installed ||
-    fallback.auth.status === "unauthenticated" ||
-    !isProviderAvailable(fallback) ||
-    exhaustedUsageWindow(fallback, input.now, input.fallbackSelection.model) ||
-    (input.settings &&
-      !resolveProjectProviderInstanceEnabled(
-        input.settings,
-        input.projectId ?? null,
-        fallback.instanceId,
-      ))
+    !canStartOnSelection({ ...input, selection: input.fallbackSelection })
   )
     return unchanged;
   return {

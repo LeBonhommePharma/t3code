@@ -7874,6 +7874,8 @@
   "9ac172353573cf85": "After each turn",
   "5d8a9aa50b045cfd": "Let agents use the browser",
   "d81f994524e1e77b": "Snoozed threads continue only if resuming is on. You can cancel a resume in its thread.",
+  "0bfdcd5306cfbaf7": "Continue on another model",
+  "87733841f7018ad8": "The fallback model, then the default",
   "1bf3d8a3564c1e32": "Resume threads",
   "ad399fa86cd0208d": "When their limits reset",
   "6298c9b9579753ac": "Snooze threads",
