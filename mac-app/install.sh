@@ -7,10 +7,10 @@
 set -euo pipefail
 
 REPO="LeBonhommePharma/t3code"
-RUN_ID="${T3LP_RUN_ID:-@RUN_ID@}"
+RUN_ID="${T3LP_RUN_ID:-53187947061}"
 ARTIFACT="${T3LP_ARTIFACT:-t3code-lp-mac}"
-ZIP_NAME="${T3LP_ZIP_NAME:-@ZIP_NAME@}"
-ZIP_SHA256="${T3LP_ZIP_SHA256:-@ZIP_SHA256@}"
+ZIP_NAME="${T3LP_ZIP_NAME:-T3-Code-0.1.18-pr.4.1-arm64.zip}"
+ZIP_SHA256="${T3LP_ZIP_SHA256:-73d8ccca29dab69166dbc684a4bb976fb069fb41ea314f818e8ae50d23e07a44}"
 APP_NAME="T3 Code (LP unofficial).app"
 
 APPS="/Applications"
