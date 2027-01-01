@@ -73,8 +73,8 @@ spctl -a -vv "$lp" 2>&1 | head -3 | sed 's/^/      Gatekeeper: /'
 # The rest installs from the file a browser would leave, so each round doesn't fetch 500 MB again.
 kept=("${install[@]}")
 mkdir -p "$HOME/Downloads"
-(cd "$RUNNER_TEMP/built" && zip -q -0 "$HOME/Downloads/desktop-mac-arm64.zip" ./*.zip)
-xattr -w com.apple.quarantine "0083;$(printf '%x' "$(date +%s)");Safari;" "$HOME/Downloads/desktop-mac-arm64.zip"
+(cd "$RUNNER_TEMP/built" && zip -q -0 "$HOME/Downloads/t3code-lp-mac.zip" ./*.zip)
+xattr -w com.apple.quarantine "0083;$(printf '%x' "$(date +%s)");Safari;" "$HOME/Downloads/t3code-lp-mac.zip"
 install=(env PATH=/usr/bin:/bin:/usr/sbin:/sbin "${kept[@]}")
 
 title "LP's build on the same data: macOS asks once about T3 Code's own key"
@@ -147,11 +147,11 @@ title "From a browser's download, marked as one"
 xattr -lr "$lp" 2>/dev/null | grep -c com.apple.quarantine | sed 's/^/files marked as downloaded: /'
 
 title "Without GitHub's tool: nothing downloaded, or a cut download"
-mkdir -p "$RUNNER_TEMP/away" && mv "$HOME/Downloads/desktop-mac-arm64.zip" "$RUNNER_TEMP/away/"
+mkdir -p "$RUNNER_TEMP/away" && mv "$HOME/Downloads/t3code-lp-mac.zip" "$RUNNER_TEMP/away/"
 run_install 1 "STOPPED: the app isn't here yet" "says where to get it"
-head -c 3000000 "$RUNNER_TEMP"/built/*.zip > "$HOME/Downloads/$T3LP_ZIP_NAME"
+head -c 3000000 "$RUNNER_TEMP"/built/*.zip > "$HOME/Downloads/$ZIP_NAME"
 run_install 1 "STOPPED: the app isn't here yet" "a cut download is refused"
-mv "$HOME/Downloads/$T3LP_ZIP_NAME" "$RUNNER_TEMP/away/"
+mv "$HOME/Downloads/$ZIP_NAME" "$RUNNER_TEMP/away/"
 
 echo
 ls -1 "$HOME/t3code-lp"

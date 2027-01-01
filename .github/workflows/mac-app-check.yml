@@ -34,8 +34,7 @@ jobs:
         run: |
           set -euo pipefail
           sw_vers
-          source mac-app/build.env
-          gh run download "$BUILD_RUN_ID" -R "$GITHUB_REPOSITORY" -n desktop-mac-arm64 -D "$RUNNER_TEMP/built"
+          gh run download 53187947061 -R "$GITHUB_REPOSITORY" -n t3code-lp-mac -D "$RUNNER_TEMP/built"
           (cd "$RUNNER_TEMP/built" && ls -l && shasum -a 256 *)
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/official.zip" \
             "https://github.com/pingdotgg/t3code/releases/download/v0.1.18/T3-Code-0.1.18-arm64.zip"
@@ -66,12 +65,15 @@ jobs:
           OUT: ${{ runner.temp }}/shots
         run: |
           set -euo pipefail
-          source mac-app/build.env
-          zip="$(ls "$RUNNER_TEMP"/built/*.zip)"
-          export T3LP_RUN_ID="$BUILD_RUN_ID" T3LP_ZIP_NAME="$(basename "$zip")"
-          export T3LP_ZIP_SHA256="$(shasum -a 256 "$zip" | cut -d' ' -f1)"
+          # The line its owner is given, word for word.
+          line() {
+            curl -fsSL https://raw.githubusercontent.com/LeBonhommePharma/t3code/dcdfa576f994588ac49ae6e75ea58cfde1265336/mac-app/install.sh | bash -s -- "$@"
+          }
+          export -f line
+          source mac-app/handover.env
+          export ZIP_NAME
           cp mac-app/open-app.ts mac-app/check.sh scripts/
-          bash scripts/check.sh "$RUNNER_TEMP/official.zip" /bin/bash mac-app/install.sh
+          bash scripts/check.sh "$RUNNER_TEMP/official.zip" /bin/bash -c 'line "$@"' line
 
       - name: Print the pictures
         if: always()
