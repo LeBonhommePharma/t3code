@@ -16,24 +16,30 @@ import { explicitlyRequested } from "./LimitRecoveryRequest.ts";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 import { MAX_OVERDUE_ARM_MS } from "./usageLimitRecovery.ts";
 
-/** Whether a limited thread may continue on another model without the user asking for it there. */
+/** Whether a limited thread may continue on any model without the user asking for it there. */
 export function maySwitchLimitedThread(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
   nowMs: number,
 ): boolean {
+  const endedMs = DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt);
+  const resetMs = Date.parse(thread.usageLimitResetAt ?? "");
   const recovery =
     thread.limitRecovery?.runId === thread.latestRunId ? thread.limitRecovery : undefined;
+  const snoozedUntilMs =
+    thread.snoozedUntil == null ? null : DateTime.toEpochMillis(thread.snoozedUntil);
   return (
     thread.latestRunId !== null &&
     thread.archivedAt === null &&
     thread.settledOverride !== "settled" &&
-    (thread.snoozedUntil == null || DateTime.toEpochMillis(thread.snoozedUntil) <= nowMs) &&
+    // "Snooze until limits reset" only hides the wait; another model can end it sooner.
+    (snoozedUntilMs === null ||
+      snoozedUntilMs <= nowMs ||
+      (recovery?.snooze === true && snoozedUntilMs === Date.parse(recovery.resetAt))) &&
     // A parent agent or workflow hears about the limit and picks what runs next.
     !thread.lineage.workflowStep &&
     thread.lineage.relationshipToParent !== "subagent" &&
-    // Turning the setting on must not restart work abandoned at an old limit.
-    nowMs - DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt) <=
-      MAX_OVERDUE_ARM_MS &&
+    // Turning the setting on must not restart work abandoned after an old limit.
+    nowMs - (resetMs > endedMs ? resetMs : endedMs) <= MAX_OVERDUE_ARM_MS &&
     // The user chose to wait for the reset, or cancelled the resume.
     (recovery == null ||
       (!explicitlyRequested(recovery) && (recovery.autoResume || recovery.snooze === true)))
@@ -66,6 +72,8 @@ function activeLimits(
  * own report can lag behind a limit this thread just hit, so the thread's runs count too.
  */
 export function limitSwitchSelection(input: {
+  /** The run the limit stopped. */
+  readonly run: OrchestrationV2Run;
   readonly projectId: ProjectId;
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
@@ -78,6 +86,8 @@ export function limitSwitchSelection(input: {
   const providerOf = (instanceId: string) =>
     providers.find((provider) => provider.instanceId === instanceId);
   const limits = activeLimits(runs, input.turnItems, nowMs);
+  // Once its own limit ends, the thread resumes where it was instead of moving.
+  if (!limits.some(({ id }) => id === input.run.id)) return null;
   for (const saved of [settings.fallbackModelSelection, settings.defaultModelSelection]) {
     const selection = replaceHiddenModel({ settings, providers }, projectId, saved);
     if (

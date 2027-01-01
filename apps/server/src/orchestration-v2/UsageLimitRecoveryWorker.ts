@@ -2,7 +2,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import type { CommandId } from "@t3tools/contracts/baseSchemas";
+import type { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import type { ServerSettings as ServerSettingsValues } from "@t3tools/contracts/settings";
 import * as DueHint from "../scheduling/DueHint.ts";
@@ -14,7 +14,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { routineSpan } from "@t3tools/shared/observability";
-import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { limitRecoveryCommand, MAX_OVERDUE_ARM_MS } from "./usageLimitRecovery.ts";
 import {
   limitSwitchCommand,
   limitSwitchSelection,
@@ -49,29 +49,36 @@ const makeSweep = Effect.gen(function* () {
   );
   yield* forkParked(Stream.runForEach(settings.streamChanges, () => due.invalidate));
 
-  /** Continues limited threads on a model that has usage left; reports whether any still wait for one. */
+  /** Continues limited threads on a model that has usage left; returns those still waiting for one. */
   const switchLimitedThreads = Effect.fn("UsageLimitRecoveryWorker.switchLimitedThreads")(
     function* (now: DateTime.Utc, preferences: ServerSettingsValues) {
       const nowMs = DateTime.toEpochMillis(now);
       const limited = yield* projections.getLimitRecoveryCandidates({
-        now,
+        // A limit that ended while its thread was snoozed still leaves that thread waiting.
+        now: DateTime.subtract(now, { milliseconds: MAX_OVERDUE_ARM_MS }),
         autoResume: false,
         snooze: false,
         activeLimitsOnly: true,
       });
-      const waiting = limited.filter((thread) => maySwitchLimitedThread(thread, nowMs));
-      if (waiting.length === 0) return { switched: false, waiting: false };
-      const providers = yield* registry.getProviders;
+      const stopped = limited.filter((thread) => maySwitchLimitedThread(thread, nowMs));
+      const waiting = new Set<ThreadId>();
       let switched = false;
-      for (const candidate of waiting) {
+      if (stopped.length === 0) return { switched, waiting };
+      const providers = yield* registry.getProviders;
+      for (const candidate of stopped) {
         yield* Effect.gen(function* () {
           const { thread, runs, turnItems } = yield* projections.getThreadRecords(
             candidate.id,
             ["runs", "turnItems"],
             { turnItemTypes: ["error"] },
           );
+          // The thread moved to another computer, whose server sweeps it.
+          if (thread.handoff?.state === "departing" || thread.handoff?.state === "departed") return;
           const run = runs.find(({ id }) => id === candidate.latestRunId);
+          if (run === undefined) return;
+          waiting.add(thread.id);
           const selection = limitSwitchSelection({
+            run,
             projectId: thread.projectId,
             runs,
             turnItems,
@@ -79,7 +86,7 @@ const makeSweep = Effect.gen(function* () {
             providers,
             nowMs,
           });
-          if (run === undefined || selection === null) return;
+          if (selection === null) return;
           const command = limitSwitchCommand(run, selection);
           // A Stop pressed as the limit landed still stops the thread.
           if (
@@ -90,6 +97,7 @@ const makeSweep = Effect.gen(function* () {
           refused.add(command.commandId);
           yield* threads.dispatch(command);
           refused.delete(command.commandId);
+          waiting.delete(thread.id);
           switched = true;
         }).pipe(
           Effect.catchCause((cause) =>
@@ -100,7 +108,7 @@ const makeSweep = Effect.gen(function* () {
           ),
         );
       }
-      return { switched, waiting: true };
+      return { switched, waiting };
     },
   );
 
@@ -110,19 +118,20 @@ const makeSweep = Effect.gen(function* () {
     if (yield* due.isIdle(nowMs)) return;
     const readVersion = yield* due.version;
     const preferences = yield* settings.getSettings;
-    const limits = preferences.switchLimitedThreads
+    const { switched, waiting } = preferences.switchLimitedThreads
       ? yield* switchLimitedThreads(now, preferences)
-      : { switched: false, waiting: false };
+      : { switched: false, waiting: new Set<ThreadId>() };
     const candidates = yield* projections.getLimitRecoveryCandidates({
       now,
-      autoResume: preferences.autoResumeLimitedThreads,
+      autoResume: preferences.autoResumeLimitedThreads || waiting.size > 0,
       snooze: preferences.snoozeLimitedThreads,
     });
-    let acted = limits.switched;
+    let acted = switched;
     for (const thread of candidates) {
       const command = limitRecoveryCommand(
         thread,
-        preferences.autoResumeLimitedThreads,
+        // Waiting for another model includes waiting for the thread's own to reset.
+        preferences.autoResumeLimitedThreads || waiting.has(thread.id),
         nowMs,
         preferences.snoozeLimitedThreads,
       );
@@ -152,7 +161,7 @@ const makeSweep = Effect.gen(function* () {
     const wakeAt = yield* projections.getLimitRecoveryWakeAt(now);
     yield* due.record(
       readVersion,
-      Math.min(wakeAt ?? Infinity, limits.waiting ? nowMs + SWITCH_RECHECK_MS : Infinity),
+      Math.min(wakeAt ?? Infinity, waiting.size > 0 ? nowMs + SWITCH_RECHECK_MS : Infinity),
       nowMs,
     );
   });

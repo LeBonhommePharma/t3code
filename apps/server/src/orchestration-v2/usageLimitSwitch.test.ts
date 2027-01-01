@@ -21,6 +21,7 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
+import { limitSwitchCommand } from "./usageLimitSwitch.ts";
 
 const agent = (id: string, driver: string, model: string) => ({
   driver: ProviderDriverKind.make(driver),
@@ -29,6 +30,11 @@ const agent = (id: string, driver: string, model: string) => ({
 const claude = agent("claude", "claudeAgent", "claude-test");
 const claudeWork = agent("claude_work", "claudeAgent", "claude-test");
 const codex = agent("codex", "codex", "gpt-test");
+const gemini = agent("antigravity", "antigravity", "gemini-test");
+const geminiOut: ServerProvider["usageLimits"] = {
+  checkedAt: "1970-01-01T00:00:00.000Z",
+  windows: [{ id: "gemini-weekly", kind: "weekly", label: "Gemini", usedPercent: 100 }],
+};
 
 // Ready agents that report no quota, as several do: only the thread's own failures show a limit.
 const readyProvider = ({ driver, selection }: ReturnType<typeof agent>): ServerProvider => ({
@@ -43,17 +49,21 @@ const readyProvider = ({ driver, selection }: ReturnType<typeof agent>): ServerP
   models: [],
   slashCommands: [],
   skills: [],
+  ...(selection.instanceId === gemini.selection.instanceId ? { usageLimits: geminiOut } : {}),
 });
 
-/** A thread started on Claude, with the worker's sweep run by hand. */
+/** A thread started on Claude unless told otherwise, with the worker's sweep run by hand. */
 const limitedThread = Effect.fn("test.limitedThread")(function* (options: {
+  readonly starts?: ReturnType<typeof agent>;
   readonly fallback: ReturnType<typeof agent>;
+  readonly default?: ReturnType<typeof agent>;
   readonly enabled?: boolean;
+  readonly snooze?: boolean;
 }) {
   const threadId = ThreadId.make("thread:limit-switch");
   const cwd = yield* checkpointWorkspace("limit-switch");
   const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
-  const agents = [claude, claudeWork, codex];
+  const agents = [claude, claudeWork, codex, gemini];
   const sweeps: Array<Effect.Effect<void>> = [];
   const context = yield* Layer.build(
     UsageLimitRecoveryWorker.layer.pipe(
@@ -90,10 +100,15 @@ const limitedThread = Effect.fn("test.limitedThread")(function* (options: {
           ).pipe(Layer.provide(ProviderRegistry.layerEmpty)),
           settings: {
             switchLimitedThreads: options.enabled ?? true,
+            snoozeLimitedThreads: options.snooze ?? false,
             providerInstances: Object.fromEntries(
-              agents.map(({ driver, selection }) => [selection.instanceId, { driver }]),
+              agents.map((entry) => [
+                entry.selection.instanceId,
+                // Antigravity is off until it is turned on.
+                { driver: entry.driver, ...(entry === options.starts ? { enabled: true } : {}) },
+              ]),
             ),
-            defaultModelSelection: claude.selection,
+            defaultModelSelection: (options.default ?? claude).selection,
             fallbackModelSelection: options.fallback.selection,
           },
         }),
@@ -163,7 +178,7 @@ const limitedThread = Effect.fn("test.limitedThread")(function* (options: {
       threadId,
       projectId: ProjectId.make("project:limit-switch"),
       title: "Fix the leak",
-      modelSelection: claude.selection,
+      modelSelection: (options.starts ?? claude).selection,
       runtimeMode: "full-access",
       interactionMode: "default",
       branch: null,
@@ -213,6 +228,70 @@ describe("switching limited threads", () => {
     }),
   );
 
+  it.effect.each([
+    { name: "the fallback resets before the default", limits: [60, 30], wait: "31 minutes" },
+    { name: "both limits last over a day", limits: [1680, 1500], wait: "1501 minutes" },
+  ] as const)("continues on the fallback when $name", ({ limits, wait }) =>
+    Effect.gen(function* () {
+      const thread = yield* limitedThread({ fallback: codex });
+      yield* thread.hitLimit(limits[0]);
+      yield* thread.startsTurn(thread.sweep);
+      yield* thread.hitLimit(limits[1]);
+      yield* thread.sweep;
+      assert.deepEqual(yield* thread.instances, ["claude", "codex"]);
+
+      yield* TestClock.adjust(wait);
+      yield* thread.startsTurn(thread.sweep);
+      assert.deepEqual(yield* thread.instances, ["claude", "codex", "codex"]);
+    }),
+  );
+
+  it.effect("asks an agent that cannot resume by itself to continue on its other model", () =>
+    Effect.gen(function* () {
+      const other = agent("antigravity", "antigravity", "claude-test");
+      const thread = yield* limitedThread({ starts: gemini, fallback: other });
+      yield* thread.hitLimit(60);
+      const continued = yield* thread.startsTurn(thread.sweep);
+      assert.deepEqual(continued.modelSelection, other.selection);
+      assert.include(continued.message.text, "Continue where you left off.");
+    }),
+  );
+
+  it.effect("resumes on its own model once that limit ends, unless it ended over a day ago", () =>
+    Effect.gen(function* () {
+      const thread = yield* limitedThread({ fallback: claudeWork, default: claudeWork });
+      yield* thread.hitLimit(60);
+      yield* thread.sweep;
+      yield* TestClock.adjust("61 minutes");
+      yield* thread.startsTurn(thread.sweep);
+      assert.deepEqual(yield* thread.instances, ["claude", "claude"]);
+      const { runs } = yield* thread.projection;
+      assert.strictEqual(runs[1]!.usageLimitContinuationOfRunId, runs[0]!.id);
+
+      yield* thread.hitLimit(60);
+      yield* TestClock.adjust("26 hours");
+      yield* thread.sweep;
+      assert.deepEqual(yield* thread.instances, ["claude", "claude"]);
+    }),
+  );
+
+  it.effect("wakes a thread snoozed until its own reset when the other agent resets first", () =>
+    Effect.gen(function* () {
+      const thread = yield* limitedThread({ fallback: codex, snooze: true });
+      yield* thread.hitLimit(60);
+      yield* thread.startsTurn(thread.sweep);
+      yield* thread.hitLimit(300);
+      yield* thread.sweep;
+      assert.isNotNull((yield* thread.projection).thread.snoozedUntil);
+
+      yield* TestClock.adjust("61 minutes");
+      yield* thread.startsTurn(thread.sweep);
+      const { runs, thread: continued } = yield* thread.projection;
+      assert.strictEqual(runs.at(-1)!.providerInstanceId, "claude");
+      assert.isNull(continued.snoozedUntil);
+    }),
+  );
+
   it.effect("waits after a limit with no reset time came from both agents", () =>
     Effect.gen(function* () {
       const thread = yield* limitedThread({ fallback: codex });
@@ -254,6 +333,12 @@ describe("switching limited threads", () => {
         limitRecovery: { runId: runs[0]!.id, resetAt: error.failure.resetAt!, autoResume },
       });
       yield* thread.sweep;
+      assert.deepEqual(yield* thread.instances, ["claude"]);
+
+      // A sweep that read the thread before the choice was made cannot override it.
+      yield* thread.orchestrator
+        .dispatch(limitSwitchCommand(runs[0]!, codex.selection))
+        .pipe(Effect.flip);
       assert.deepEqual(yield* thread.instances, ["claude"]);
     }),
   );
