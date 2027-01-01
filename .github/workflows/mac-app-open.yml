@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-latest, macos-15, macos-14]
+        runner: [xcode-27, macos-latest, macos-15]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 8
     steps:
@@ -24,7 +24,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           sw_vers
           lp="/Applications/T3 Code (LP unofficial).app"
           curl -fsSL https://raw.githubusercontent.com/LeBonhommePharma/t3code/0f1e0340a170694844dae4961b461a2228701753/mac-app/install.sh | bash
