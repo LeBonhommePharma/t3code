@@ -1,0 +1,81 @@
+name: Check the Mac app
+
+# Opens the built app and runs its installer on a GitHub Mac. Publishes nothing.
+on:
+  push:
+    branches: ["build/mac-app"]
+    paths: ["mac-app/**", ".github/workflows/mac-app-check.yml"]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  check:
+    name: Open it and install it
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/scripts...
+          save-pnpm-store: "false"
+
+      - name: Get both apps
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          source mac-app/build.env
+          gh run download "$BUILD_RUN_ID" -R "$GITHUB_REPOSITORY" -n desktop-mac-arm64 -D "$RUNNER_TEMP/built"
+          (cd "$RUNNER_TEMP/built" && ls -l && shasum -a 256 *)
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/official.zip" \
+            "https://github.com/pingdotgg/t3code/releases/download/v0.1.18/T3-Code-0.1.18-arm64.zip"
+          ls -l "$RUNNER_TEMP/official.zip"
+
+      - name: What is in the built app
+        shell: bash
+        run: |
+          set -euo pipefail
+          zip="$(ls "$RUNNER_TEMP"/built/*.zip)"
+          ditto -x -k "$zip" "$RUNNER_TEMP/look"
+          app="$(ls -d "$RUNNER_TEMP"/look/*.app)"
+          echo "$app"
+          codesign --verify --deep --strict --verbose=1 "$app"
+          codesign -dv "$app" 2>&1 | grep -E "Identifier|Signature|TeamIdentifier"
+          for key in CFBundleIdentifier CFBundleName CFBundleShortVersionString LSMinimumSystemVersion; do
+            echo "$key: $(/usr/libexec/PlistBuddy -c "Print :$key" "$app/Contents/Info.plist")"
+          done
+          lipo -archs "$app/Contents/MacOS/"*
+          if [[ -e "$app/Contents/Resources/app-update.yml" ]]; then echo "::error::an update feed is in the app"; exit 1; fi
+          echo "no update feed"
+          du -sh "$app"
+
+      - name: Run it as LP would
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUT: ${{ runner.temp }}/shots
+        run: |
+          set -euo pipefail
+          source mac-app/build.env
+          zip="$(ls "$RUNNER_TEMP"/built/*.zip)"
+          export T3LP_RUN_ID="$BUILD_RUN_ID" T3LP_ZIP_NAME="$(basename "$zip")"
+          export T3LP_ZIP_SHA256="$(shasum -a 256 "$zip" | cut -d' ' -f1)"
+          cp mac-app/open-app.ts mac-app/check.sh scripts/
+          bash scripts/check.sh "$RUNNER_TEMP/official.zip" /bin/bash mac-app/install.sh
+
+      - name: Print the pictures
+        if: always()
+        shell: bash
+        run: |
+          shopt -s nullglob
+          for file in "$RUNNER_TEMP"/shots/*.png; do
+            name="$(basename "$file" .png)"
+            sips -s format jpeg -s formatOptions 55 -Z 1280 "$file" --out "$RUNNER_TEMP/$name.jpg" >/dev/null
+            echo "PICTURE $name"
+            base64 -i "$RUNNER_TEMP/$name.jpg" | fold -w 20000
+            echo "END $name"
+          done

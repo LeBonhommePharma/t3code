@@ -5,6 +5,7 @@ name: Mac app from this fork
 on:
   push:
     branches: ["build/mac-app"]
+    paths: ["apps/**"]
 
 permissions:
   actions: read

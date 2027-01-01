@@ -1,0 +1,116 @@
+#!/bin/bash
+# Runs the installer and the app on a cloud Mac in the states its owner's Mac can be in.
+# Usage: check.sh <official.zip> <installer command...>
+set -uo pipefail
+official_zip="$1"
+shift
+install=("$@")
+
+official="/Applications/T3 Code (Beta).app"
+lp="/Applications/T3 Code (LP unofficial).app"
+data="$HOME/.t3/userdata"
+profile="$HOME/Library/Application Support/t3code-v2"
+out="${OUT:-$RUNNER_TEMP/shots}"
+mkdir -p "$out"
+failures=0
+
+ok() { echo "PASS  $*"; }
+bad() { echo "FAIL  $*"; failures=$((failures + 1)); }
+title() { echo; echo "=== $*"; }
+exe() { printf '%s/Contents/MacOS/%s' "$1" "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$1/Contents/Info.plist")"; }
+head_of() { sqlite3 -readonly "$1/statev2.sqlite" 'select max(migration_id) from effect_sql_migrations' 2>&1; }
+fingerprint() { (cd "$1" 2>/dev/null && find . -type f ! -name '*.sqlite-shm' -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -c1-16); }
+run_install() { # expected exit, expected words, label, args...
+  local want_code="$1" words="$2" label="$3"
+  shift 3
+  local said code
+  said="$("${install[@]}" "$@" 2>&1)"
+  code=$?
+  printf '%s\n' "$said" | sed 's/^/      /'
+  if [[ "$code" == "$want_code" && "$said" == *"$words"* ]]; then ok "$label"; else bad "$label (exit $code)"; fi
+}
+open_app() { node "$(dirname "$0")/open-app.ts" --out "$out" "$@"; }
+
+title "The stable app first, on its own data, as on LP's Mac"
+mkdir -p "$data"
+cp scripts/fixtures/desktop-launch/statev2.sqlite "$data/statev2.sqlite"
+ditto -x -k "$official_zip" /Applications
+codesign -dv "$official" 2>&1 | grep -E "^(Identifier|TeamIdentifier|Authority)" | head -3
+open_app --executable "$(exe "$official")" --name 1-stable --expect-switch false && ok "stable app opens" || bad "stable app opens"
+echo "data is at step $(head_of "$data")"
+before_head="$(head_of "$data")"
+security dump-keychain 2>/dev/null | grep -E '"(svce|acct)"<blob>=.*(T3|t3)' | sort -u
+
+title "Installing while T3 Code is open changes nothing"
+hold="$RUNNER_TEMP/hold"
+open_app --executable "$(exe "$official")" --name 2-stable-open --hold "$hold" >/dev/null 2>&1 &
+opener=$!
+for _ in $(seq 1 60); do [[ -f "$hold" ]] && break; sleep 1; done
+run_install 1 "STOPPED: T3 Code is still open" "stops while the app is open"
+[[ ! -e "$lp" && ! -e "$HOME/t3code-lp" ]] && ok "nothing was written" || bad "nothing was written"
+rm -f "$hold"
+wait "$opener"
+sleep 2
+
+title "First install"
+before="$(fingerprint "$data")"
+run_install 0 "DONE: T3 Code (LP unofficial) is in Applications" "first install"
+[[ "$(fingerprint "$data")" == "$before" ]] && ok "the live data is untouched" || bad "the live data is untouched"
+[[ "$(fingerprint "$HOME/t3code-lp/before-lp-build/userdata")" == "$before" ]] && ok "the copy is identical" || bad "the copy is identical"
+[[ -d "$official" ]] && ok "the official app is still there" || bad "the official app is still there"
+xattr -lr "$lp" 2>/dev/null | grep -c com.apple.quarantine | sed 's/^/files marked as downloaded: /'
+spctl -a -vv "$lp" 2>&1 | head -3 | sed 's/^/      Gatekeeper: /'
+
+title "LP's build on the same data"
+open_app --executable "$(exe "$lp")" --name 3-lp --expect-switch true --switch on && ok "LP's build opens on the same data, with the switch" || bad "LP's build opens on the same data, with the switch"
+echo "data is at step $(head_of "$data")"
+grep -o '"switchLimitedThreads":[a-z ]*' "$data/settings.json" | head -1 | grep -q true && ok "the setting is saved" || { bad "the setting is saved"; head -c 600 "$data/settings.json"; }
+security dump-keychain 2>/dev/null | grep -E '"(svce|acct)"<blob>=.*(T3|t3)' | sort -u
+open_app --executable "$(exe "$lp")" --name 4-lp-again --expect-switch true | tee "$RUNNER_TEMP/again.txt"
+grep -q "it reads true" "$RUNNER_TEMP/again.txt" && ok "still on after quitting and opening again" || bad "still on after quitting and opening again"
+
+title "The stable app after LP's build (told to LP, not required to work)"
+open_app --executable "$(exe "$official")" --name 5-stable-after
+
+title "Same line again"
+run_install 0 "DONE: T3 Code (LP unofficial) is in Applications" "second install"
+[[ "$(fingerprint "$HOME/t3code-lp/before-lp-build/userdata")" == "$before" ]] && ok "the first copy is still the original" || bad "the first copy is still the original"
+
+title "Undo"
+run_install 0 "UNDONE: T3 Code is as it was" "undo" --undo
+[[ "$(fingerprint "$data")" == "$before" && "$(head_of "$data")" == "$before_head" ]] && ok "the data is back as it was" || bad "the data is back as it was"
+[[ ! -e "$lp" ]] && ok "LP's build is out of Applications" || bad "LP's build is out of Applications"
+open_app --executable "$(exe "$official")" --name 6-stable-after-undo --expect-switch false && ok "the stable app opens after the undo" || bad "the stable app opens after the undo"
+run_install 1 "there is no copy to put back" "undo twice says so" --undo
+
+title "Install again after the undo"
+run_install 0 "DONE: T3 Code (LP unofficial) is in Applications" "install after undo"
+
+title "Opened from Applications, as a double click does"
+open "$lp"
+for _ in $(seq 1 30); do [[ -n "$(lsof -t "$data/statev2.sqlite" 2>/dev/null)" ]] && break; sleep 1; done
+sleep 6
+screencapture -x "$out/7-double-click-screen.png"
+pgrep -f "/T3 Code \\(LP unofficial\\)\\.app/Contents/MacOS/" >/dev/null && ok "it stays open" || bad "it stays open"
+run_install 1 "STOPPED: T3 Code is still open" "stops while LP's build is open"
+pkill -TERM -f "/T3 Code \\(LP unofficial\\)\\.app/Contents/MacOS/" || true
+for _ in $(seq 1 20); do [[ -z "$(lsof -t "$data/statev2.sqlite" 2>/dev/null)" ]] && break; sleep 1; done
+
+title "Without GitHub's tool: nothing downloaded, then a browser's download"
+kept=("${install[@]}")
+install=(env PATH=/usr/bin:/bin:/usr/sbin:/sbin "${kept[@]}")
+mkdir -p "$HOME/Downloads"
+run_install 1 "STOPPED: the app isn't here yet" "says where to get it"
+(cd "$RUNNER_TEMP/built" && zip -q -0 "$HOME/Downloads/desktop-mac-arm64.zip" ./*.zip)
+xattr -w com.apple.quarantine "0083;$(printf '%x' "$(date +%s)");Safari;" "$HOME/Downloads/desktop-mac-arm64.zip"
+run_install 0 "DONE: T3 Code (LP unofficial) is in Applications" "install from a browser's download"
+xattr -lr "$lp" 2>/dev/null | grep -c com.apple.quarantine | sed 's/^/files marked as downloaded: /'
+head -c 3000000 "$RUNNER_TEMP"/built/*.zip > "$RUNNER_TEMP/cut.zip"
+mkdir -p "$RUNNER_TEMP/away" && mv "$HOME/Downloads/desktop-mac-arm64.zip" "$RUNNER_TEMP/away/"
+cp "$RUNNER_TEMP/cut.zip" "$HOME/Downloads/$T3LP_ZIP_NAME"
+run_install 1 "STOPPED: the app isn't here yet" "a cut download is refused"
+
+echo
+ls -1 "$HOME/t3code-lp"
+echo "failures: $failures"
+exit $((failures > 0))
