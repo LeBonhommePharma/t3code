@@ -1,25 +1,30 @@
+import { T } from "gt-react";
 import { type ReactNode } from "react";
 
-import {
-  RIGHT_PANEL_SHEET_CLASS_NAME,
-  RIGHT_PANEL_SHEET_LAYER_CLASS_NAME,
-} from "../rightPanelLayout";
-import { Sheet, SheetPopup } from "./ui/sheet";
+import { useOwnerWindow } from "~/lib/ownerWindow";
+
+import { isCodeSearchEscape } from "./files/fileEditorDismissal";
+import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "./ui/sheet";
+import { useCloseMobileSidebarOnOpen } from "./ui/sidebar";
 
 export function RightPanelSheet(props: {
   animationDurationMs: number;
   children: ReactNode;
   open: boolean;
-  underFloatingPreview?: boolean;
   onClose: () => void;
 }) {
+  // A thread pop-out's panel leaves the main window's sidebar alone.
+  const inMainWindow = useOwnerWindow() === window;
+  useCloseMobileSidebarOnOpen(props.open && inMainWindow);
   return (
     <Sheet
       open={props.open}
-      onOpenChange={(open) => {
-        if (!open) {
-          props.onClose();
+      onOpenChange={(open, eventDetails) => {
+        if (open) return;
+        if (eventDetails.reason === "escape-key" && isCodeSearchEscape(eventDetails.event)) {
+          return eventDetails.cancel();
         }
+        props.onClose();
       }}
     >
       <SheetPopup
@@ -27,14 +32,13 @@ export function RightPanelSheet(props: {
         side="right"
         showCloseButton={false}
         keepMounted
-        {...(props.underFloatingPreview
-          ? {
-              backdropClassName: RIGHT_PANEL_SHEET_LAYER_CLASS_NAME,
-              viewportClassName: RIGHT_PANEL_SHEET_LAYER_CLASS_NAME,
-            }
-          : {})}
-        className={RIGHT_PANEL_SHEET_CLASS_NAME}
+        className="w-[min(42vw,28rem)] min-w-80 max-w-[28rem] max-[760px]:w-[min(88vw,24rem)] max-[760px]:min-w-0 wco:mt-(--workspace-topbar-height) wco:h-[calc(100%-var(--workspace-topbar-height))] wco:max-h-[calc(100%-var(--workspace-topbar-height))]"
       >
+        <SheetHeader className="sr-only">
+          <SheetTitle>
+            <T>Workspace panel</T>
+          </SheetTitle>
+        </SheetHeader>
         {props.children}
       </SheetPopup>
     </Sheet>

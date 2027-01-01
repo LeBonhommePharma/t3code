@@ -1,6 +1,10 @@
 import { StackActions, useNavigation } from "@react-navigation/native";
-import { resolveThreadReferenceCopyTarget } from "@t3tools/shared/threadReference";
+import { msg, useMessages } from "gt-react-native";
+import { Platform } from "react-native";
+import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import {
+  createContext,
+  use,
   useCallback,
   useEffect,
   useMemo,
@@ -8,23 +12,33 @@ import {
   useState,
   useSyncExternalStore,
   type PropsWithChildren,
+  type ReactNode,
 } from "react";
 
-import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { copyThreadReference } from "../../lib/copyThreadReference";
+import { rootStackState } from "../../lib/root-stack-reset";
+
+import { workspaceTabRoutesOf } from "../layout/workspace-overlay-routes";
+import {
+  firstWorkspaceDetailOpen,
+  workspaceHasColumns,
+} from "../layout/workspace/workspace-selection-store";
 import { T3KeyboardCommands } from "../../native/T3KeyboardCommands";
-import { useProject, useThreadShell } from "../../state/entities";
-import { useEnvironmentQuery } from "../../state/query";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { useQuietThreadShell } from "../../state/entities";
+import { threadArrangementOpenAtom } from "../../state/thread-order";
 import type { GitActionProgress } from "../../state/use-vcs-action-state";
-import { vcsEnvironment } from "../../state/vcs";
 import { GitActionProgressOverlay } from "../threads/GitActionProgressOverlay";
+import { CommandPalette } from "./CommandPalette";
 import {
   dispatchHardwareKeyboardCommand,
-  getHardwareKeyboardCommandRegistrationVersion,
   getRegisteredHardwareKeyboardCommands,
   parseActiveThreadPath,
   subscribeToHardwareKeyboardCommandRegistrations,
   type HardwareKeyboardCommand,
 } from "./hardwareKeyboardCommands";
+import { threadJumpHints } from "./threadKeyboardShortcuts";
+import { selectWorkspaceDetail } from "../layout/workspace/workspace-detail-selection";
 
 const EMPTY_COPY_FEEDBACK: GitActionProgress = {
   phase: "idle",
@@ -33,50 +47,39 @@ const EMPTY_COPY_FEEDBACK: GitActionProgress = {
 };
 const COPY_FEEDBACK_DISMISS_MS = 3_000;
 
+const CommandPaletteContext = createContext<ReactNode>(null);
+
+/** Render inside the workspace so palette actions share its navigation and pane state. */
+export function HardwareKeyboardCommandOverlay() {
+  return use(CommandPaletteContext);
+}
+
 export function HardwareKeyboardCommandProvider({
   children,
   pathname,
 }: PropsWithChildren<{ readonly pathname: string }>) {
   const navigation = useNavigation();
+  const messages = useMessages();
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const closePalette = useCallback(() => setPaletteOpen(false), []);
   const activeThreadRef = useMemo(() => parseActiveThreadPath(pathname), [pathname]);
-  const activeThread = useThreadShell(activeThreadRef);
-  const activeProjectRef = useMemo(
-    () =>
-      activeThread === null
-        ? null
-        : {
-            environmentId: activeThread.environmentId,
-            projectId: activeThread.projectId,
-          },
-    [activeThread],
-  );
-  const activeProject = useProject(activeProjectRef);
-  const activeThreadCwd = activeThread?.worktreePath ?? activeProject?.workspaceRoot ?? null;
-  const gitStatus = useEnvironmentQuery(
-    activeThread !== null &&
-      activeThread.linkedPullRequest == null &&
-      activeThread.branch !== null &&
-      activeThreadCwd !== null
-      ? vcsEnvironment.status({
-          environmentId: activeThread.environmentId,
-          input: { cwd: activeThreadCwd },
-        })
-      : null,
-  ).data;
-  const detectedPullRequestUrl =
-    activeThread?.branch != null && gitStatus?.refName === activeThread.branch
-      ? (gitStatus.pr?.url ?? null)
-      : null;
+  // Quiet, so a streaming thread does not rebuild the copy target, `onCommand` and the palette.
+  const activeThread = useQuietThreadShell(activeThreadRef);
   const copyTarget = useMemo(
     () =>
       activeThreadRef === null
         ? null
-        : resolveThreadReferenceCopyTarget({
-            threadId: activeThread?.id ?? activeThreadRef.threadId,
-            linkedPullRequestUrl: activeThread?.linkedPullRequest?.url ?? null,
-            detectedPullRequestUrl,
-          }),
-    [activeThread, activeThreadRef, detectedPullRequestUrl],
+        : resolveThreadReferenceCopyTarget(
+            {
+              threadRef: activeThreadRef,
+              title: activeThread?.title ?? "",
+              pullRequests: activeThread?.pullRequests,
+              linkedPullRequestUrl:
+                (activeThread?.linkedPullRequest ?? activeThread?.branchPullRequest)?.url ?? null,
+            },
+            messages,
+          ),
+    [activeThread, activeThreadRef, messages],
   );
   const [copyFeedback, setCopyFeedback] = useState<GitActionProgress>(EMPTY_COPY_FEEDBACK);
   const copyRequestIdRef = useRef(0);
@@ -98,6 +101,7 @@ export function HardwareKeyboardCommandProvider({
       setCopyFeedback(EMPTY_COPY_FEEDBACK);
     }, COPY_FEEDBACK_DISMISS_MS);
   }, []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the copy feedback timer on unmount
   useEffect(
     () => () => {
       if (copyFeedbackTimerRef.current !== null) {
@@ -106,57 +110,84 @@ export function HardwareKeyboardCommandProvider({
     },
     [],
   );
-  const registrationVersion = useSyncExternalStore(
+  const registeredCommands = useSyncExternalStore(
     subscribeToHardwareKeyboardCommandRegistrations,
-    getHardwareKeyboardCommandRegistrationVersion,
-    getHardwareKeyboardCommandRegistrationVersion,
+    getRegisteredHardwareKeyboardCommands,
+    getRegisteredHardwareKeyboardCommands,
   );
   const enabledCommands = useMemo(() => {
-    const commands = new Set<HardwareKeyboardCommand>(getRegisteredHardwareKeyboardCommands());
+    const commands = new Set<HardwareKeyboardCommand>(registeredCommands);
     commands.add("newTask");
+    commands.add("commandPalette");
+    commands.add("arrangeThreads");
+    if (pathname !== "/" && !pathname.startsWith("/threads/")) {
+      for (const command of commands) {
+        if (command.startsWith("thread.jump.")) commands.delete(command);
+      }
+    }
     if (pathname !== "/" || navigation.canGoBack()) commands.add("back");
     if (activeThreadRef !== null) {
       commands.add("files");
+      commands.add("agents");
       commands.add("terminal");
       commands.add("review");
       if (pathname.split("/")[4] !== "terminal") commands.add("copyThreadReference");
     }
     return [...commands];
-  }, [pathname, registrationVersion, navigation]);
+  }, [activeThreadRef, pathname, registeredCommands, navigation]);
 
   const onCommand = useCallback(
     (command: HardwareKeyboardCommand) => {
+      if (command === "threadJumpHold" || command === "threadJumpRelease") {
+        threadJumpHints.setModifierHeld(command === "threadJumpHold");
+        return;
+      }
+      if (command === "commandPalette") {
+        setPaletteOpen(true);
+        return;
+      }
+      if (command === "focusSearch") {
+        // The list under a sheet or modal stays mounted with its search handler registered.
+        const state = rootStackState(navigation);
+        const routes = state?.routes.slice(0, state.index + 1) ?? [];
+        if (workspaceTabRoutesOf(routes).overlays.length > 0) return;
+      }
       if (dispatchHardwareKeyboardCommand(command)) return;
 
       if (command === "copyThreadReference") {
         if (copyTarget === null) return;
         const requestId = ++copyRequestIdRef.current;
-        void tryCopyTextWithHaptic(copyTarget.value, {
-          target: copyTarget.clipboardTarget,
-        }).then((didCopy) => {
+        void copyThreadReference(copyTarget).then((didCopy) => {
           if (requestId !== copyRequestIdRef.current) return;
           showCopyFeedback(
             didCopy
               ? {
                   phase: "success",
                   label: copyTarget.successTitle,
-                  description: copyTarget.value,
+                  description: copyTarget.description,
                 }
               : {
                   phase: "error",
                   label: copyTarget.failureTitle,
-                  description: "Try again.",
+                  description: messages(msg("Try again.")),
                 },
           );
         });
         return;
       }
 
+      if (command === "arrangeThreads") {
+        appAtomRegistry.set(threadArrangementOpenAtom, true);
+        return;
+      }
       if (command === "newTask") {
-        navigation.navigate("NewTaskSheet", { screen: "NewTask" });
+        navigation.dispatch(selectWorkspaceDetail({ name: "Thread", params: { draft: {} } }));
         return;
       }
       if (command === "back") {
+        // Beside a visible list, the first detail page has nothing to go back to.
+        if (Platform.OS === "ios" && workspaceHasColumns() && firstWorkspaceDetailOpen(navigation))
+          return;
         if (navigation.canGoBack()) {
           navigation.goBack();
         } else {
@@ -170,6 +201,9 @@ export function HardwareKeyboardCommandProvider({
       if (command === "files" && !/\/files(?:\/|$)/.test(pathname)) {
         navigation.navigate("ThreadFiles", thread);
       }
+      if (command === "agents") {
+        navigation.navigate("ThreadAgents", thread);
+      }
       if (command === "terminal" && !/\/terminal(?:\/|$)/.test(pathname)) {
         navigation.navigate("ThreadTerminal", thread);
       }
@@ -177,15 +211,23 @@ export function HardwareKeyboardCommandProvider({
         navigation.navigate("ThreadReview", thread);
       }
     },
-    [copyTarget, navigation, pathname, showCopyFeedback],
+    [messages, copyTarget, navigation, pathname, showCopyFeedback],
+  );
+
+  const palette = useMemo(
+    () =>
+      paletteOpen ? (
+        <CommandPalette pathname={pathname} onClose={closePalette} onCommand={onCommand} />
+      ) : null,
+    [closePalette, onCommand, paletteOpen, pathname],
   );
 
   return (
-    <>
+    <CommandPaletteContext value={palette}>
       <T3KeyboardCommands enabledCommands={enabledCommands} onCommand={onCommand}>
         {children}
       </T3KeyboardCommands>
       <GitActionProgressOverlay progress={copyFeedback} onDismiss={dismissCopyFeedback} />
-    </>
+    </CommandPaletteContext>
   );
 }

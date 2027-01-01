@@ -1,4 +1,4 @@
-import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, redirect, useRouter } from "@tanstack/react-router";
 
 import {
   HostedPairingRouteSurface,
@@ -15,6 +15,8 @@ export const Route = createFileRoute("/pair")({
       };
     }
 
+    // "guest" gets here only when a link on the guest page is preloaded. Sending it to "/" would
+    // loop, because "/" sends it back here and a preload follows redirects without a limit.
     if (authGateState.status === "authenticated" || authGateState.status === "hosted-static") {
       throw redirect({ to: "/", replace: true });
     }
@@ -27,10 +29,10 @@ export const Route = createFileRoute("/pair")({
 });
 
 function PairRouteView() {
+  const router = useRouter();
   const { authGateState } = Route.useRouteContext();
-  const navigate = useNavigate();
 
-  if (!authGateState) {
+  if (!authGateState || authGateState.status === "guest") {
     return null;
   }
 
@@ -42,7 +44,10 @@ function PairRouteView() {
     <PairingRouteSurface
       auth={authGateState.auth}
       onAuthenticated={() => {
-        void navigate({ to: "/", replace: true });
+        // Recreate the connection so WebSocket and cached scopes use the new pairing cookie.
+        router.history.replace("/");
+        router.history.flush();
+        window.location.reload();
       }}
       {...(authGateState.errorMessage ? { initialErrorMessage: authGateState.errorMessage } : {})}
     />

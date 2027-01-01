@@ -1,6 +1,7 @@
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
-import { fileChipMenu, resolveFileChipTarget } from "./fileChipMenu";
+import { fileChipMenu, fileChipShareSource, resolveFileChipTarget } from "./fileChipMenu";
 
 describe("resolveFileChipTarget", () => {
   it("resolves a workspace-relative link to both paths", () => {
@@ -9,36 +10,33 @@ describe("resolveFileChipTarget", () => {
       relativePath: "src/app.ts",
     });
   });
-
-  it("keeps only the full path for a host file outside the workspace", () => {
-    expect(resolveFileChipTarget("/tmp/report.md", "/repo")).toEqual({
-      fullPath: "/tmp/report.md",
-    });
-  });
-
-  it("keeps only the relative path when the workspace root is unknown", () => {
-    expect(resolveFileChipTarget("src/app.ts", null)).toEqual({ relativePath: "src/app.ts" });
-  });
-
-  it("ignores links that are not files or cannot be opened", () => {
-    expect(resolveFileChipTarget("https://example.com/app.ts", "/repo")).toBeNull();
-    expect(resolveFileChipTarget("~/report.md", "/repo")).toBeNull();
-    expect(resolveFileChipTarget("../other/file.ts", "/repo")).toBeNull();
-  });
 });
 
-describe("fileChipMenu", () => {
-  it("offers only the copies the target can satisfy", () => {
-    expect(fileChipMenu({ fullPath: "/tmp/report.md" })).toEqual({
-      title: "/tmp/report.md",
-      actions: [
-        { id: "copy-full-path", title: "Copy full path" },
-        { id: "open-file", title: "Open in file viewer" },
-      ],
+describe("file chip downloads", () => {
+  const threadId = ThreadId.make("thread-1");
+
+  it.each([
+    [
+      "/tmp/maria-counter/maria-counter-final.mp4",
+      "/tmp/maria-counter/maria-counter-final.mp4",
+      "video/mp4",
+    ],
+  ])("offers a host download for %s", (href, path, mimeType) => {
+    const target = resolveFileChipTarget(href, "/repo")!;
+    expect(fileChipMenu(target).actions).toContainEqual({
+      id: "save",
+      title: "Save or share",
     });
-    expect(fileChipMenu({ relativePath: "src/app.ts" }).actions.map(({ id }) => id)).toEqual([
-      "copy-relative-path",
-      "open-file",
-    ]);
+    expect(fileChipMenu(target, undefined, () => "video").actions).toEqual(
+      expect.arrayContaining([
+        { id: "save-to-library", title: "Save video" },
+        { id: "save", title: "Share" },
+      ]),
+    );
+    expect(fileChipShareSource(target, threadId)).toEqual({
+      name: path.split("/").at(-1),
+      mimeType,
+      resource: { _tag: "media-file", threadId, path },
+    });
   });
 });

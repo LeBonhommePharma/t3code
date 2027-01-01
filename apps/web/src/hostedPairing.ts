@@ -1,6 +1,6 @@
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 
-import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "./pairingUrl";
+import { getPairingTokenFromUrl } from "@t3tools/shared/remote";
 
 export interface HostedPairingRequest {
   readonly host: string;
@@ -40,8 +40,6 @@ export function isHostedStaticApp(url?: URL): boolean {
     return true;
   }
 
-  // No window, or a window without a location (tests, static render), means
-  // no origin to be hosted at.
   if (url === undefined && (typeof window === "undefined" || window.location === undefined)) {
     return false;
   }
@@ -68,22 +66,6 @@ export function readHostedPairingRequest(url: URL = new URL(window.location.href
 
 export function hasHostedPairingRequest(url: URL = new URL(window.location.href)): boolean {
   return readHostedPairingRequest(url) !== null;
-}
-
-export function buildHostedPairingUrl(input: {
-  readonly host: string;
-  readonly token: string;
-  readonly label?: string | null;
-}): string {
-  const url = new URL("/pair", configuredHostedAppUrl());
-  url.searchParams.set("host", input.host);
-
-  const label = input.label?.trim();
-  if (label) {
-    url.searchParams.set("label", label);
-  }
-
-  return setPairingTokenOnUrl(url, input.token).toString();
 }
 
 export function buildHostedChannelSelectionUrl(input: {

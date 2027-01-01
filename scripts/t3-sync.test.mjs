@@ -17,6 +17,14 @@ const { fileURLToPath } = NodeURL;
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SCRIPT = join(ROOT, "scripts/t3-sync.sh");
 
+// The script's merge commits, and a CI runner has no git identity of its own.
+Object.assign(process.env, {
+  GIT_AUTHOR_NAME: "t3-sync",
+  GIT_AUTHOR_EMAIL: "t3-sync@test",
+  GIT_COMMITTER_NAME: "t3-sync",
+  GIT_COMMITTER_EMAIL: "t3-sync@test",
+});
+
 function run(args, env = {}, cwd = ROOT) {
   return spawnSync("bash", [SCRIPT, ...args], {
     cwd,

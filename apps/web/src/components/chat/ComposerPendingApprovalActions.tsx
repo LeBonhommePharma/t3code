@@ -1,75 +1,146 @@
-import {
-  type ApprovalRequestId,
-  type ProviderApprovalDecision,
-  type ProviderApprovalOption,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProviderApprovalDecision,
+  ProviderApprovalOption,
+} from "@t3tools/contracts/providerPolicy";
+import { PROJECT_APPROVAL_LABEL } from "@t3tools/client-runtime/state/thread-requests";
+import { msg, useGT, useMessages } from "gt-react";
 import { memo } from "react";
-import { TriangleAlertIcon } from "lucide-react";
+import { EllipsisIcon, TriangleAlertIcon } from "lucide-react";
 import { Button } from "../ui/button";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { composerFloatingLayerProps } from "./composerEventScope";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import type { Unresolved } from "~/i18n/messages";
+import { useEnvironmentScope } from "../../state/session";
 
 interface ComposerPendingApprovalActionsProps {
-  requestId: ApprovalRequestId;
+  environmentId: EnvironmentId;
+  requestId: RuntimeRequestId;
   isResponding: boolean;
+  canRespond: boolean;
+  disabled?: boolean;
   options?: ReadonlyArray<ProviderApprovalOption> | undefined;
   onRespondToApproval: (
-    requestId: ApprovalRequestId,
+    requestId: RuntimeRequestId,
     decision: ProviderApprovalDecision,
   ) => Promise<unknown>;
 }
 
-const APPROVAL_ACTION_CLASS_NAME = "font-normal";
 const DEFAULT_APPROVAL_OPTIONS = [
-  { decision: "cancel", label: "Cancel" },
-  { decision: "decline", label: "Decline" },
-  { decision: "acceptForSession", label: "Always allow this session" },
-  { decision: "accept", label: "Approve" },
-] satisfies ReadonlyArray<ProviderApprovalOption>;
+  {
+    decision: "cancel",
+    label: msg({ context: "verb, response to an approval request" })`Cancel`,
+  },
+  {
+    decision: "decline",
+    label: msg({ context: "verb, response to an approval request" })`Decline`,
+  },
+  { decision: "acceptForSession", label: msg("Always allow this session") },
+  {
+    decision: "accept",
+    label: msg({ context: "verb, response to an approval request" })`Approve`,
+  },
+] satisfies ReadonlyArray<Unresolved<ProviderApprovalOption>>;
 
 export const ComposerPendingApprovalActions = memo(function ComposerPendingApprovalActions({
+  environmentId,
   requestId,
   isResponding,
-  options = DEFAULT_APPROVAL_OPTIONS,
+  canRespond,
+  disabled = false,
+  options: providerOptions,
   onRespondToApproval,
 }: ComposerPendingApprovalActionsProps) {
+  const gt = useGT();
+  const m = useMessages();
+  const canRememberApproval = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  // Provider options carry server-authored labels; only the built-in defaults are translated.
+  const options: ReadonlyArray<ProviderApprovalOption> =
+    providerOptions ??
+    DEFAULT_APPROVAL_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
+  const primaryOptions = options.filter(
+    (option) => option.decision === "decline" || option.decision === "accept",
+  );
+  const moreOptions = options.filter(
+    (option) =>
+      option.decision !== "decline" &&
+      option.decision !== "accept" &&
+      (option.scope !== "project" || canRememberApproval),
+  );
+
   return (
     <>
-      {options.map((option) => {
+      {primaryOptions.map((option) => {
+        const buttonProps = {
+          disabled: disabled || isResponding || !canRespond,
+          "aria-description": option.warning,
+          onClick: () => {
+            if (!disabled && !isResponding && canRespond) {
+              void onRespondToApproval(requestId, option.decision);
+            }
+          },
+        };
+        const content = (
+          <>
+            {option.warning ? <TriangleAlertIcon className="size-3 shrink-0" /> : null}
+            <span>{option.label}</span>
+          </>
+        );
         const button = (
           <Button
             key={option.decision}
-            size="micro"
-            variant="ghost-muted"
-            className={`${APPROVAL_ACTION_CLASS_NAME}${
-              option.decision === "decline"
-                ? " text-destructive-foreground [:hover,[data-pressed]]:text-destructive-foreground"
-                : option.decision === "accept"
-                  ? " text-foreground"
-                  : option.warning
-                    ? " text-warning"
-                    : ""
-            }`}
-            disabled={isResponding}
-            aria-description={option.warning}
-            onClick={() => void onRespondToApproval(requestId, option.decision)}
+            {...buttonProps}
+            size="sm-multiline"
+            variant={option.decision === "accept" ? "default" : "outline"}
           >
-            {option.warning ? <TriangleAlertIcon className="size-3 shrink-0" /> : null}
-            <span className="max-w-40 truncate">{option.label}</span>
+            {content}
           </Button>
         );
-        // A provider caution, such as a prompt injection warning on "allow
-        // always", rides along as a tooltip so the row stays one line.
         return option.warning ? (
-          <Tooltip key={option.decision}>
-            <TooltipTrigger render={button} />
-            <TooltipPopup side="top" className="max-w-72 text-xs leading-snug">
-              {option.warning}
-            </TooltipPopup>
-          </Tooltip>
+          <SharedTooltipTrigger key={option.decision} render={button} label={option.warning} />
         ) : (
           button
         );
       })}
+      {moreOptions.length > 0 ? (
+        <Menu>
+          <MenuTrigger
+            disabled={disabled || isResponding || !canRespond}
+            render={
+              <Button size="icon-sm" variant="outline" aria-label={gt`More approval options`} />
+            }
+          >
+            <EllipsisIcon />
+          </MenuTrigger>
+          <MenuPopup {...composerFloatingLayerProps} side="top" align="end" width="content">
+            {moreOptions.map((option) => {
+              const item = (
+                <MenuItem
+                  key={option.decision}
+                  disabled={disabled || isResponding || !canRespond}
+                  aria-description={option.warning}
+                  onClick={() => {
+                    if (!disabled && !isResponding && canRespond)
+                      void onRespondToApproval(requestId, option.decision);
+                  }}
+                >
+                  {option.warning ? <TriangleAlertIcon className="size-3 text-warning" /> : null}
+                  <span className="min-w-0 whitespace-normal wrap-break-word">
+                    {option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label}
+                  </span>
+                </MenuItem>
+              );
+              return option.warning ? (
+                <SharedTooltipTrigger key={option.decision} render={item} label={option.warning} />
+              ) : (
+                item
+              );
+            })}
+          </MenuPopup>
+        </Menu>
+      ) : null}
     </>
   );
 });

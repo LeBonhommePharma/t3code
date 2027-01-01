@@ -1,5 +1,7 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DevicePlatform } from "@t3tools/contracts/device";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { create } from "zustand";
 
 export interface PreviewMiniPlayerPosition {
@@ -12,35 +14,90 @@ export interface PreviewMiniPlayerSize {
   readonly height: number;
 }
 
+export type PreviewMiniPlayerSource =
+  | {
+      readonly kind: "browser";
+      readonly tabId: string;
+      /** A side chat's tab floating over the chat whose panel hosts that side chat. */
+      readonly threadId?: ThreadId;
+    }
+  | {
+      readonly kind: "device";
+      readonly hostId: string;
+      readonly deviceId: string;
+      readonly platform: DevicePlatform;
+      readonly name: string;
+    };
+
 export interface PreviewMiniPlayerState {
-  readonly tabId: string;
+  readonly source: PreviewMiniPlayerSource;
   readonly position: PreviewMiniPlayerPosition | null;
-  readonly size: PreviewMiniPlayerSize | null;
+  readonly width: number | null;
 }
 
 interface PreviewMiniPlayerStoreState {
   readonly byThreadKey: Record<string, PreviewMiniPlayerState>;
-  readonly open: (ref: ScopedThreadRef, tabId: string) => void;
+  readonly open: (ref: ScopedThreadRef, source: PreviewMiniPlayerSource) => void;
   readonly close: (ref: ScopedThreadRef) => void;
-  readonly move: (ref: ScopedThreadRef, tabId: string, position: PreviewMiniPlayerPosition) => void;
-  readonly resize: (ref: ScopedThreadRef, tabId: string, size: PreviewMiniPlayerSize) => void;
+  /** `sourceKey` guards against a drag that outlives the source it started on. */
+  readonly move: (
+    ref: ScopedThreadRef,
+    sourceKey: string,
+    position: PreviewMiniPlayerPosition,
+  ) => void;
+  readonly resize: (
+    ref: ScopedThreadRef,
+    sourceKey: string,
+    width: number,
+    position?: PreviewMiniPlayerPosition,
+  ) => void;
   readonly removeThread: (ref: ScopedThreadRef) => void;
+}
+
+export function previewMiniPlayerSourceKey(source: PreviewMiniPlayerSource): string {
+  return source.kind === "browser"
+    ? `browser:${source.tabId}`
+    : `device:${encodeURIComponent(source.hostId)}:${encodeURIComponent(source.deviceId)}`;
+}
+
+export const browserMiniPlayerSource = (
+  tabId: string,
+  threadId?: ThreadId,
+): PreviewMiniPlayerSource => ({
+  kind: "browser",
+  tabId,
+  ...(threadId === undefined ? {} : { threadId }),
+});
+
+/** The thread whose preview state backs a floating source shown over `ref`'s chat. */
+export function previewMiniPlayerSourceThreadRef(
+  ref: ScopedThreadRef,
+  source: PreviewMiniPlayerSource,
+): ScopedThreadRef {
+  return source.kind === "browser" && source.threadId !== undefined
+    ? scopeThreadRef(ref.environmentId, source.threadId)
+    : ref;
 }
 
 export const usePreviewMiniPlayerStore = create<PreviewMiniPlayerStoreState>()((set) => ({
   byThreadKey: {},
-  open: (ref, tabId) =>
+  open: (ref, source) =>
     set((state) => {
       const threadKey = scopedThreadKey(ref);
       const current = state.byThreadKey[threadKey];
-      if (current?.tabId === tabId) return state;
+      if (
+        current &&
+        previewMiniPlayerSourceKey(current.source) === previewMiniPlayerSourceKey(source)
+      ) {
+        return state;
+      }
       return {
         byThreadKey: {
           ...state.byThreadKey,
           [threadKey]: {
-            tabId,
+            source,
             position: current?.position ?? null,
-            size: current?.size ?? null,
+            width: current?.width ?? null,
           },
         },
       };
@@ -52,11 +109,11 @@ export const usePreviewMiniPlayerStore = create<PreviewMiniPlayerStoreState>()((
       const { [threadKey]: _closed, ...byThreadKey } = state.byThreadKey;
       return { byThreadKey };
     }),
-  move: (ref, tabId, position) =>
+  move: (ref, sourceKey, position) =>
     set((state) => {
       const threadKey = scopedThreadKey(ref);
       const current = state.byThreadKey[threadKey];
-      if (!current || current.tabId !== tabId) return state;
+      if (!current || previewMiniPlayerSourceKey(current.source) !== sourceKey) return state;
       if (current.position?.x === position.x && current.position.y === position.y) return state;
       return {
         byThreadKey: {
@@ -65,16 +122,26 @@ export const usePreviewMiniPlayerStore = create<PreviewMiniPlayerStoreState>()((
         },
       };
     }),
-  resize: (ref, tabId, size) =>
+  resize: (ref, sourceKey, width, position) =>
     set((state) => {
       const threadKey = scopedThreadKey(ref);
       const current = state.byThreadKey[threadKey];
-      if (!current || current.tabId !== tabId) return state;
-      if (current.size?.width === size.width && current.size.height === size.height) return state;
+      if (
+        !current ||
+        previewMiniPlayerSourceKey(current.source) !== sourceKey ||
+        (current.width === width &&
+          (!position || (current.position?.x === position.x && current.position.y === position.y)))
+      ) {
+        return state;
+      }
       return {
         byThreadKey: {
           ...state.byThreadKey,
-          [threadKey]: { ...current, size },
+          [threadKey]: {
+            ...current,
+            width,
+            position: position ?? current.position,
+          },
         },
       };
     }),

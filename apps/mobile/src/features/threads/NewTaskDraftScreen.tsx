@@ -1,143 +1,187 @@
+import { createWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
+import { T, useGT, useMessages, Var } from "gt-react-native";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
+import { NativeScrollEdgeEffectsContext } from "../../native/NativeScrollViewMarker";
+import { DraftThreadHeader } from "./DraftThreadHeader";
+import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
+import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
+import { submittedThreadParams } from "./thread-route-state";
+import { ThreadScreenBinding, ThreadScreenFallback } from "./ThreadScreenHost";
+import { draftThreadShell } from "./draft-thread-shell";
+import { useRememberThreadProject } from "./useRememberThreadProject";
+import { scopedProjectKey } from "../../lib/scopedEntities";
+import { connectionTone } from "../connection/connectionTone";
+import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
+import { AppBar } from "../../components/ui/AppBar";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+
+import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
-import { NativeHeaderToolbar, NativeStackScreenOptions } from "../../native/StackHeader";
+import * as Atom from "effect/reactivity/Atom";
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   CommonActions,
   StackActions,
-  useFocusEffect,
+  useIsFocused,
   useNavigation,
   usePreventRemove,
-  type NavigationAction,
+  useRoute,
 } from "@react-navigation/native";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Platform, Pressable, ScrollView, View } from "react-native";
-import {
-  KeyboardController,
-  KeyboardStickyView,
-  useKeyboardState,
-} from "react-native-keyboard-controller";
-import Animated from "react-native-reanimated";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useUniwindTheme } from "../../lib/useUniwindTheme";
-import { useFontFamily } from "../../lib/useFontFamily";
-
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import {
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  resolveEnvironmentMachineKind,
-} from "@t3tools/contracts";
+import { useEffect, useRef, useState } from "react";
+import { Platform, Pressable, View } from "react-native";
+import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
+import { KeyboardController, KeyboardStickyView } from "react-native-keyboard-controller";
 
 import { ComposerEditor, type ComposerEditorHandle } from "../../components/ComposerEditor";
-import {
-  ComposerActionButton,
-  ComposerInlineControl,
-  ComposerToolbarRow,
-  ComposerToolbarScroller,
-} from "../../components/ComposerToolbar";
-import { AndroidScreenHeader } from "../../components/AndroidScreenHeader";
-import { ComposerAttachmentButton } from "../../components/ComposerAttachmentButton";
-import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
-import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
+import { composerContextImportsAtom } from "../../state/use-composer-drafts";
+import { abortComposerDraftOperations } from "../../state/composerDraftOperations";
+import { composerContextSendBlockReason } from "../../lib/composerContext";
+import { ComposerInlineControl } from "../../components/ComposerToolbar";
+
 import {
   composerAttachmentUploadBlockReason,
+  composerAttachmentsStillUploading,
   composerAttachmentUploadsAtom,
 } from "../../state/composer-attachment-uploads";
-import { FilePreviewModal, type FilePreviewSource } from "../../components/FilePreviewModal";
-import { VideoPreviewModal, type VideoPreviewSource } from "../../components/VideoPreviewModal";
-import { ProviderIcon } from "../../components/ProviderIcon";
-import { SymbolView } from "../../components/AppSymbol";
-import { AppText as Text } from "../../components/AppText";
-import { COMPOSER_LAYOUT_TRANSITION, ComposerSurface } from "./ThreadComposer";
-import { ShimmeringWorkContent } from "./thread-work-log";
-import { ComposerCommandPopover } from "./ComposerCommandPopover";
-import { useComposerCommandMenu } from "./use-composer-command-menu";
-import {
-  ComposerDictationCancelAction,
-  ComposerDictationPrimaryAction,
-  ComposerDictationStatus,
-  ComposerDictationToolbar,
-} from "../voice-input/ComposerDictationControl";
-import { useVoiceInputController } from "../voice-input/useVoiceInputController";
-import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
-import {
-  useThreadSettingsSheetPresentation,
-  type NavigationWithFinishTransitioning,
-} from "./use-thread-settings-sheet-presentation";
+
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText as Text } from "../../components/ui/AppText";
+import { threadContextsOutsideEnvironment } from "@t3tools/shared/composerContextReferences";
 
 import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
-import {
-  convertPastedImagesToAttachments,
-  pickComposerFiles,
-  pickComposerMedia,
-  type DraftComposerFileAttachment,
-} from "../../lib/composerImages";
-import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
+
 import {
   clearComposerDraftContent,
   flushComposerDrafts,
   getComposerDraftSnapshot,
-  mergeComposerDraftContent,
-  restoreComposerDraftSnapshot,
+  updateComposerDraftSettings,
   scheduleUnusedComposerAttachmentCleanup,
-  type ComposerDraft,
+  useComposerDraft,
 } from "../../state/use-composer-drafts";
 import { useEnvironmentServerConfig, useProjects } from "../../state/entities";
+import { shownConnectionPhaseAtom } from "../../state/threads";
+import { readNewThreadProject } from "../../state/new-thread-project";
+import { useProjectClone } from "../../state/projectClones";
+import { projectEnvironment } from "../../state/projects";
+import { sourceControlEnvironment } from "../../state/sourceControl";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { ProjectCloneBanner } from "./ProjectCloneBanner";
 import {
+  describeUnavailableModelSelection,
   isModelSelectionUnavailable,
   resolveSelectableModelSelection,
 } from "../../lib/modelOptions";
-import { resolveProviderInteractionMode } from "./legacy-plan-mode";
-import { deriveThreadTitleFromPrompt } from "../../lib/projectThreadStartTurn";
-import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
-import { removeThreadOutboxMessage } from "../../state/thread-outbox-removal";
-import { useRemoteConnectionStatus } from "../../state/use-remote-environment-registry";
+import {
+  useRemoteConnections,
+  useRemoteEnvironmentRuntime,
+} from "../../state/use-remote-environment-registry";
 import { useNewTaskFlow } from "./new-task-flow-provider";
+import {
+  nextEnvironmentId,
+  useHardwareKeyboardCommand,
+} from "../keyboard/hardwareKeyboardCommands";
 import { resolveProjectThreadCreationBranch } from "./projectThreadCreationValidation";
-import { useCreateProjectThread } from "./use-project-actions";
 import { resolveDraftProjectSelection } from "./new-task-project-selection";
 import {
   resolveNewTaskBranchLabel,
   resolveNewTaskWorkspaceLabel,
 } from "./new-task-context-presentation";
-import { useIncomingShare } from "../sharing/IncomingShareProvider";
-import { selectIncomingShareAttachmentsForServer } from "../sharing/incoming-share-model";
+import {
+  handedShareIdAtom,
+  incomingShareImports,
+  noHandedShareIdAtom,
+  useIncomingShare,
+} from "../sharing/IncomingShareProvider";
+import { idleShareFlagAtom, idleShareImportPhaseAtom } from "./incomingShareImport";
+import { newTaskFlowKey } from "./new-task-flow-state";
+import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
+import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { serverEnvironment } from "../../state/server";
+import { vcsEnvironment } from "../../state/vcs";
+import { mobilePreferencesAtom } from "../../state/preferences";
+
+import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+
+// Below this (keyboard up on iPad, phone landscape) the hero cannot fit above the composer,
+// so the project and environment pickers move into the composer controls instead.
+const SHORT_DRAFT_VIEWPORT_HEIGHT = 380;
+const NO_CONNECTION_PHASE_ATOM = Atom.make(undefined);
+const HEADING_PROJECT_SLOT = "\uE000";
 
 function NewTaskWorkspaceIcon(props: {
   readonly workspaceMode: "local" | "worktree";
   readonly worktreePath: string | null;
+  readonly size: number;
 }) {
   if (props.workspaceMode === "local" && props.worktreePath === null) {
     return (
       <SymbolView
         name="folder"
-        size={16}
-        tintColorClassName={"accent-icon-muted"}
+        size={props.size}
+        tintColorClassName="accent-icon-muted"
         type="monochrome"
       />
     );
   }
 
+  const boxSize = (14 * props.size) / 16;
   return (
-    <View className="size-4">
+    <View
+      className="size-4"
+      style={Platform.OS === "android" ? { width: boxSize, height: boxSize } : undefined}
+    >
       <SymbolView
         name="folder"
-        size={16}
-        tintColorClassName={"accent-icon-muted"}
+        size={props.size}
+        tintColorClassName="accent-icon-muted"
         type="monochrome"
       />
-      <View className="absolute -right-1 -bottom-1">
+      <View
+        className="absolute -right-1 -bottom-1"
+        style={
+          Platform.OS === "android" ? { right: -boxSize / 4, bottom: -boxSize / 4 } : undefined
+        }
+      >
         <SymbolView
           name="arrow.triangle.branch"
-          size={9}
-          tintColorClassName={"accent-icon-muted"}
+          size={Math.round((9 * props.size) / 16)}
+          tintColorClassName="accent-icon-muted"
           type="monochrome"
         />
       </View>
+    </View>
+  );
+}
+
+/** Names the group a group draft's thread joins; a machine with Thread groups off joins none. */
+function DraftGroupNote(props: {
+  readonly draftKey: string | null;
+  readonly sendsToGroup: boolean;
+}) {
+  const gt = useGT();
+  const name = useComposerDraft(props.draftKey).group?.name;
+  if (!props.sendsToGroup || name === undefined) return null;
+  return (
+    <View className="max-w-full flex-row items-center justify-center gap-1.5">
+      <SymbolView
+        name="list.bullet.indent"
+        size={14}
+        tintColorClassName="accent-foreground-muted"
+        type="monochrome"
+      />
+      <Text className="min-w-0 shrink text-sm text-foreground-muted" numberOfLines={1}>
+        {gt`In group ${{ name }}`}
+      </Text>
     </View>
   );
 }
@@ -146,218 +190,169 @@ export function NewTaskDraftScreen(props: {
   readonly initialProjectRef?: {
     readonly environmentId?: string;
     readonly projectId?: string;
+    readonly branch?: string | null;
+    readonly worktreePath?: string | null;
+    readonly cloning?: boolean;
   };
-  /** Queued outbox message id when editing an existing pending task. */
-  readonly pendingTaskId?: string;
-  /** Durable native share inbox item to merge into this project draft. */
+  readonly draftId?: string;
   readonly incomingShareId?: string;
+  /** The group the new thread joins; stamped on the draft the route project creates. */
+  readonly group?: ThreadGroup;
 }) {
+  const gt = useGT();
+  const m = useMessages();
+  const [creationMetadata] = useState(makeTurnCommandMetadata);
   const projects = useProjects();
-  const createProjectThread = useCreateProjectThread();
   const flow = useNewTaskFlow();
   const navigation = useNavigation();
-  const {
-    consumeShare,
-    getShare,
-    isLoading: isIncomingShareInboxLoading,
-    releaseShareReservation,
-    reserveShare,
-  } = useIncomingShare();
-  const insets = useSafeAreaInsets();
-  const isKeyboardVisible = useKeyboardState((state) => state.isVisible);
-  const controlsBottomPadding = Math.max(insets.bottom, 10);
-  const keyboardOpenedOffset = Math.max(0, controlsBottomPadding - 8);
+  const isFocused = useIsFocused();
+  const goBack = useWorkspaceBackNavigation();
+  const currentRoute = useRoute();
+  const flowKey = newTaskFlowKey(currentRoute);
+  const { getShare, isLoading: isIncomingShareInboxLoading } = useIncomingShare();
   const { projectScopes, selectedProject, selectedProjectKey, setProject } = flow;
-  const { connectedEnvironments } = useRemoteConnectionStatus();
+  // selectedProject falls back to the environment's first project; remember only a chosen one.
+  const hasExplicitProject =
+    selectedProject !== null &&
+    selectedProjectKey === scopedProjectKey(selectedProject.environmentId, selectedProject.id);
+  useRememberThreadProject(hasExplicitProject ? selectedProject : null);
+  const selectedProjectLabel = (() => {
+    if (!selectedProject) return null;
+    const scope = projectScopes.find((candidate) =>
+      candidate.projectRefs.some(
+        (ref) =>
+          ref.environmentId === selectedProject.environmentId &&
+          ref.projectId === selectedProject.id,
+      ),
+    );
+    return scope?.title ?? selectedProject.title;
+  })();
+  const { onReconnectEnvironment } = useRemoteConnections();
+  const environmentRuntime = useRemoteEnvironmentRuntime(selectedProject?.environmentId ?? null);
+  const connectionState = environmentRuntime?.connectionState ?? "offline";
   const selectedEnvironmentServerConfig = useEnvironmentServerConfig(
     selectedProject?.environmentId ?? null,
   );
-  const environmentConnected =
+  const environmentConnected = connectionState === "connected";
+  const showsOffline =
+    useAtomValue(
+      selectedProject === null
+        ? NO_CONNECTION_PHASE_ATOM
+        : shownConnectionPhaseAtom(selectedProject.environmentId),
+    ) !== "connected";
+  const canOperate = useEnvironmentScope(
+    selectedProject?.environmentId ?? null,
+    AuthOrchestrationOperateScope,
+  );
+  const projectCloneState = useProjectClone(
+    selectedProject
+      ? { environmentId: selectedProject.environmentId, projectId: selectedProject.id }
+      : null,
+  );
+  const projectClone = projectCloneState === "pending" ? null : projectCloneState;
+  const awaitingKnownClone =
+    projectCloneState === "pending" &&
+    props.initialProjectRef?.cloning === true &&
     selectedProject !== null &&
-    connectedEnvironments.find(
-      (environment) => environment.environmentId === selectedProject.environmentId,
-    )?.connectionState === "connected";
-  const modelUnavailable = environmentConnected && flow.selectedModelOption?.isUnavailable === true;
+    selectedProject.id === props.initialProjectRef.projectId &&
+    selectedProject.environmentId === props.initialProjectRef.environmentId;
+  const cloneBlocksStart =
+    awaitingKnownClone || (projectClone !== null && projectClone.phase !== "done");
+  const cancelProjectClone = useAtomCommand(sourceControlEnvironment.cancelProjectClone, {
+    reportFailure: false,
+  });
+  const retryProjectClone = useAtomCommand(sourceControlEnvironment.retryProjectClone, {
+    reportFailure: false,
+  });
+  const runCloneAction = async (
+    title: string,
+    action: () => Promise<AsyncResult.AsyncResult<unknown, unknown>>,
+  ) => {
+    const result = await action();
+    if (AsyncResult.isFailure(result)) {
+      const error = Cause.squash(result.cause);
+      Dialog.alert(title, errorDisplayMessage(error, m) ?? gt`An error occurred.`);
+    }
+  };
+  const deleteProject = useAtomCommand(projectEnvironment.delete, { reportFailure: false });
+  const removeClonedProject = async () => {
+    if (!selectedProject) return;
+    const removed = selectedProject;
+    const result = await deleteProject({
+      environmentId: removed.environmentId,
+      input: { projectId: removed.id },
+    });
+    if (AsyncResult.isFailure(result)) {
+      const error = Cause.squash(result.cause);
+      Dialog.alert(
+        gt`Failed to remove project`,
+        errorDisplayMessage(error, m) ?? gt`An error occurred.`,
+      );
+      return;
+    }
+    if (flow.getSelectedProjectKey() === scopedProjectKey(removed.environmentId, removed.id)) {
+      navigation.dispatch(StackActions.replace("Home"));
+    }
+  };
   const uploadStates = useAtomValue(composerAttachmentUploadsAtom);
   const attachmentBlockReason = selectedProject
-    ? composerAttachmentUploadBlockReason({
-        environmentId: selectedProject.environmentId,
-        attachments: flow.attachments,
-        connected: environmentConnected,
-        serverConfig: selectedEnvironmentServerConfig,
-        states: uploadStates,
-      })
+    ? composerAttachmentUploadBlockReason(
+        {
+          environmentId: selectedProject.environmentId,
+          attachments: flow.attachments,
+          connected: environmentConnected,
+          serverConfig: selectedEnvironmentServerConfig,
+          states: uploadStates,
+        },
+        m,
+      )
     : null;
+  const attachmentsUploading =
+    environmentConnected &&
+    selectedProject !== null &&
+    composerAttachmentsStillUploading({
+      environmentId: selectedProject.environmentId,
+      attachments: flow.attachments,
+      serverConfig: selectedEnvironmentServerConfig,
+      states: uploadStates,
+    });
+  const queuesInsteadOfStarting = !environmentConnected || attachmentsUploading;
   const promptInputRef = useRef<ComposerEditorHandle>(null);
   const loadedBranchesProjectKeyRef = useRef<string | null>(null);
-  const [isComposerFocused, setIsComposerFocused] = useState(false);
-  const [previewVideo, setPreviewVideo] = useState<VideoPreviewSource | null>(null);
-  const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
-  const wasFocusedBeforePreviewRef = useRef(false);
-  const openVideoPreview = useCallback(
-    (attachment: DraftComposerFileAttachment, sourceIdentifier: string) => {
-      wasFocusedBeforePreviewRef.current = isComposerFocused;
-      setPreviewFile(null);
-      setPreviewVideo((current) => current ?? { type: "local", attachment, sourceIdentifier });
-    },
-    [isComposerFocused],
-  );
-  const openFilePreview = useCallback(
-    (source: FilePreviewSource) => {
-      wasFocusedBeforePreviewRef.current = isComposerFocused;
-      setPreviewVideo(null);
-      setPreviewFile((current) => current ?? source);
-    },
-    [isComposerFocused],
-  );
-  const closeMediaPreview = useCallback(() => {
-    setPreviewVideo(null);
-    setPreviewFile(null);
-    if (wasFocusedBeforePreviewRef.current) {
-      setTimeout(() => {
-        if (navigation.isFocused()) promptInputRef.current?.focus();
-      }, 100);
-    }
-  }, [navigation]);
-  const settingsSheetPresentation = useThreadSettingsSheetPresentation({
-    editorRef: promptInputRef,
-    isEditorFocused: isComposerFocused,
-  });
-  useEffect(() => {
-    if (Platform.OS !== "ios") {
-      return;
-    }
-
-    navigation.getParent()?.setOptions({ gestureEnabled: !isKeyboardVisible });
-  }, [isKeyboardVisible, navigation]);
-  useEffect(() => {
-    return () => {
-      if (Platform.OS === "ios") {
-        navigation.getParent()?.setOptions({ gestureEnabled: true });
-      }
-    };
-  }, [navigation]);
-  const settingsRoutePresentedRef = useRef(false);
-  useEffect(() => {
-    if (!settingsSheetPresentation.isVisible || settingsRoutePresentedRef.current) {
-      return;
-    }
-
-    settingsRoutePresentedRef.current = true;
-    navigation.dispatch(StackActions.push("ThreadSettings"));
-  }, [navigation, settingsSheetPresentation.isVisible]);
-  useFocusEffect(
-    useCallback(() => {
-      if (!settingsRoutePresentedRef.current) {
-        return;
-      }
-
-      settingsRoutePresentedRef.current = false;
-      settingsSheetPresentation.onDismissed();
-    }, [settingsSheetPresentation.onDismissed]),
-  );
-  useEffect(
-    () =>
-      // UIKit's completion callback for the sheet dismissal, surfaced by the
-      // native-stack patch. This is when the queued keyboard restore runs.
-      (navigation as unknown as NavigationWithFinishTransitioning).addListener(
-        "finishTransitioning",
-        settingsSheetPresentation.onStackTransitionsFinished,
-      ),
-    [navigation, settingsSheetPresentation.onStackTransitionsFinished],
-  );
-  const [importingShareKey, setImportingShareKey] = useState<string | null>(null);
-  const [isCancellingShareImport, setIsCancellingShareImport] = useState(false);
-  const [cancelledIncomingShareId, setCancelledIncomingShareId] = useState<string | null>(null);
   const [isReturningToProjectPicker, setIsReturningToProjectPicker] = useState(false);
-  const [submitNavigationAction, setSubmitNavigationAction] = useState<NavigationAction | null>(
-    null,
-  );
-  const [shareImportAttempt, setShareImportAttempt] = useState(0);
-  const startedShareImportKeyRef = useRef<string | null>(null);
-  const cancellingShareImportKeyRef = useRef<string | null>(null);
-  const shareImportDraftBackupRef = useRef(new Map<string, ComposerDraft>());
-  const activeShareImportTokenRef = useRef<symbol | null>(null);
-  const shareImportMountedRef = useRef(true);
-  const latestDraftKeyRef = useRef(flow.draftKey);
-  const latestIncomingShareIdRef = useRef(props.incomingShareId);
-  latestDraftKeyRef.current = flow.draftKey;
-  latestIncomingShareIdRef.current = props.incomingShareId;
-  const isImportingShare = importingShareKey !== null;
-  const alertedUnavailableIncomingShareIdRef = useRef<string | null>(null);
   const incomingShare = props.incomingShareId ? getShare(props.incomingShareId) : null;
-  const requestedInitialProjectAvailable = Boolean(
-    props.initialProjectRef?.environmentId &&
-    props.initialProjectRef.projectId &&
-    projects.some(
-      (project) =>
-        project.environmentId === props.initialProjectRef?.environmentId &&
-        project.id === props.initialProjectRef?.projectId,
-    ),
-  );
+  const hasProject =
+    hasExplicitProject ||
+    Boolean(
+      props.initialProjectRef?.environmentId &&
+      props.initialProjectRef.projectId &&
+      projects.some(
+        (project) =>
+          project.environmentId === props.initialProjectRef?.environmentId &&
+          project.id === props.initialProjectRef?.projectId,
+      ),
+    );
+  // A route naming a draft that is gone, or whose project is gone, also
+  // returns to the picker; a draft that survives goes along with it.
+  const unopenable =
+    flow.unopenableRouteDraft?.flowKey === flowKey ? flow.unopenableRouteDraft : null;
+  const pickerDraftId = unopenable?.kind === "pickProject" ? unopenable.draftId : undefined;
   const isProjectPickerReturnActive =
-    isReturningToProjectPicker && !requestedInitialProjectAvailable;
+    (isReturningToProjectPicker && !hasProject) || unopenable !== null;
   const isIncomingShareAwaitingServerConfig = Boolean(
     incomingShare?.attachments.some((attachment) => attachment.type === "file") &&
     selectedEnvironmentServerConfig === null,
   );
-  const isIncomingShareTransferPending = Boolean(
-    incomingShare &&
-    cancelledIncomingShareId !== props.incomingShareId &&
-    !isIncomingShareAwaitingServerConfig,
+  const routeImportedShare = useAtomValue(
+    flowKey !== undefined && props.incomingShareId
+      ? incomingShareImports.importedAtom(flowKey, props.incomingShareId)
+      : idleShareFlagAtom,
   );
-  const isComposerInteractionLocked = isIncomingShareTransferPending || flow.submitting;
-  // Also guard while a submit is in flight: an Android back press or iOS
-  // Cancel would otherwise abandon the screen while the task still starts.
-  const composerMenu = useComposerCommandMenu({
-    draftMessage: flow.prompt,
-    ownerKey: flow.draftKey,
-    environmentId: selectedProject?.environmentId ?? null,
-    projectCwd:
-      (flow.workspaceMode === "worktree"
-        ? selectedProject?.workspaceRoot
-        : (flow.selectedWorktreePath ?? selectedProject?.workspaceRoot)) || null,
-    selectedProviderStatus: flow.selectedProviderStatus,
-    hasThread: false,
-    hasCompactableConversation: false,
-    enabled: isComposerFocused && !isComposerInteractionLocked,
-    onChangeDraftMessage: flow.setPrompt,
-    onUpdateInteractionMode: flow.planModeEnabled ? flow.setInteractionMode : undefined,
-  });
-  const voiceInput = useVoiceInputController({
-    ownerKey: flow.draftKey,
-    draftMessage: flow.prompt,
-    selection: composerMenu.selection,
-    disabled: isIncomingShareTransferPending || isImportingShare || flow.submitting,
-    onChangeDraftMessage: flow.setPrompt,
-    onChangeSelection: composerMenu.onSelectionChange,
-  });
-  const voicePresentation = resolveVoiceComposerPresentation(
-    voiceInput.state,
-    voiceInput.elapsedSeconds,
-  );
-  const isVoiceInputPresented = voicePresentation.statusLabel !== null;
-  const preventRemove =
-    (isIncomingShareTransferPending && !isProjectPickerReturnActive) ||
-    isCancellingShareImport ||
-    flow.submitting;
-  usePreventRemove(preventRemove, () => undefined);
-  useEffect(() => {
-    if (preventRemove || submitNavigationAction === null) {
-      return;
-    }
-    // Give the guard update a frame to reach the parent sheet before navigating,
-    // just like the project-picker fallback below.
-    const frame = requestAnimationFrame(() => {
-      setSubmitNavigationAction(null);
-      (navigation.getParent() ?? navigation).dispatch(submitNavigationAction);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [navigation, preventRemove, submitNavigationAction]);
   const hasImportedIncomingShare = Boolean(
     props.incomingShareId &&
-    flow.draftKey &&
-    getComposerDraftSnapshot(flow.draftKey).importedShareIds?.includes(props.incomingShareId),
+    (routeImportedShare ||
+      (flow.draftKey &&
+        getComposerDraftSnapshot(flow.draftKey).importedShareIds?.includes(props.incomingShareId))),
   );
   const isIncomingShareUnavailable = Boolean(
     props.incomingShareId &&
@@ -365,91 +360,146 @@ export function NewTaskDraftScreen(props: {
     !incomingShare &&
     !hasImportedIncomingShare,
   );
+  // The route's share was prepared for the draft's initial project; a handed share joins whichever project is selected.
+  const importTargetFor = (share: typeof incomingShare, requireInitialProject: boolean) => {
+    if (flowKey === undefined || !flow.draftKey || !selectedProject || !share) return null;
+    if (
+      share.attachments.some((attachment) => attachment.type === "file") &&
+      selectedEnvironmentServerConfig === null
+    ) {
+      return null;
+    }
+    const initialEnvironmentId = props.initialProjectRef?.environmentId;
+    const initialProjectId = props.initialProjectRef?.projectId;
+    if (
+      requireInitialProject &&
+      initialEnvironmentId &&
+      initialProjectId &&
+      (selectedProject.environmentId !== initialEnvironmentId ||
+        selectedProject.id !== initialProjectId)
+    ) {
+      return null;
+    }
+    // A handed share that another project reserved stays in the inbox and resumes there.
+    if (
+      !requireInitialProject &&
+      share.destination &&
+      (selectedProject.environmentId !== share.destination.environmentId ||
+        selectedProject.id !== share.destination.projectId)
+    ) {
+      return null;
+    }
+    return {
+      flowKey,
+      routeKey: currentRoute.key,
+      draftKey: flow.draftKey,
+      destination: {
+        environmentId: String(selectedProject.environmentId),
+        projectId: String(selectedProject.id),
+      },
+      shareId: share.id,
+    };
+  };
+  const shareImportTarget = props.incomingShareId ? importTargetFor(incomingShare, true) : null;
+  const handedShareId = useAtomValue(
+    flowKey === undefined ? noHandedShareIdAtom : handedShareIdAtom(flowKey),
+  );
+  // A share handed to this open draft merges in once the route's own share has finished. Not while
+  // submitting: the post-submit clear would drop content the queued message doesn't contain.
+  const handedShareImportTarget =
+    handedShareId && handedShareId !== props.incomingShareId && !incomingShare && !flow.submitting
+      ? importTargetFor(getShare(handedShareId), false)
+      : null;
+  useAtomValue(
+    handedShareImportTarget === null
+      ? idleShareImportPhaseAtom
+      : incomingShareImports.phaseAtom(handedShareImportTarget),
+  );
+  const shareImportPhase = useAtomValue(
+    shareImportTarget === null
+      ? idleShareImportPhaseAtom
+      : incomingShareImports.phaseAtom(shareImportTarget),
+  );
+  // Locks on the route, not the target: the target turns null when server config
+  // drops or the project stops matching, while the import keeps writing the draft.
+  const isImportingShare = useAtomValue(
+    flowKey === undefined ? idleShareFlagAtom : incomingShareImports.inFlightAtom(flowKey),
+  );
+  const isIncomingShareTransferPending = Boolean(
+    incomingShare && shareImportPhase !== "cancelled" && !isIncomingShareAwaitingServerConfig,
+  );
+  // A failed import waits in a modal alert, and a cancel finishes its undo even
+  // after the route leaves, so neither holds the route: the cancel can leave as
+  // soon as it is done.
+  const isIncomingShareHoldingRoute =
+    isIncomingShareTransferPending &&
+    shareImportPhase !== "failed" &&
+    shareImportPhase !== "cancelling";
+  const contextImports = useAtomValue(composerContextImportsAtom);
+  const isImportingContext = flow.draftKey ? contextImports[flow.draftKey] === true : false;
+  const isComposerInteractionLocked =
+    isIncomingShareTransferPending || flow.submitting || isImportingContext;
+  const {
+    environments,
+    machineLocked,
+    selectedEnvironmentId,
+    switchEnvironment,
+    switchingToEnvironmentId,
+  } = flow;
+  const cycleEnvironment = () => {
+    if (isComposerInteractionLocked) return true;
+    const next = nextEnvironmentId(environments, switchingToEnvironmentId ?? selectedEnvironmentId);
+    if (next !== null) void switchEnvironment(next);
+    return true;
+  };
+  const cycleEnvironmentCommands =
+    isFocused && environments.length > 1 && !machineLocked ? (["cycleHost"] as const) : [];
+  useHardwareKeyboardCommand(cycleEnvironmentCommands, cycleEnvironment);
+  const preventRemove =
+    (isIncomingShareHoldingRoute && !isProjectPickerReturnActive) || flow.submitting;
+  usePreventRemove(preventRemove, () => undefined);
   const isIncomingShareReady =
     !props.incomingShareId ||
     (hasImportedIncomingShare && !incomingShare) ||
     isIncomingShareUnavailable;
   const appliedInitialProjectKeyRef = useRef<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the picker return once the project arrives, else replaces the route with the picker next frame
   useEffect(() => {
-    if (cancelledIncomingShareId === props.incomingShareId) {
-      navigation.goBack();
-    }
-  }, [cancelledIncomingShareId, navigation, props.incomingShareId]);
-  useEffect(() => {
-    if (!isReturningToProjectPicker) {
-      return;
-    }
-    if (requestedInitialProjectAvailable) {
+    if (isReturningToProjectPicker && hasProject) {
+      // oxlint-disable-next-line react/set-state-in-effect -- Ends the return-to-picker flow once the requested project arrives from the catalog.
       setIsReturningToProjectPicker(false);
+    }
+    if (!isProjectPickerReturnActive || !isFocused || flow.submitting) {
       return;
     }
-    // Let usePreventRemove commit its disabled state before replacing this
-    // route, otherwise the transfer guard can swallow the fallback action.
+    // Wait for usePreventRemove to disable before replacing, or the transfer guard swallows the fallback.
     const frame = requestAnimationFrame(() => {
       navigation.dispatch(
-        StackActions.replace("NewTask", { incomingShareId: props.incomingShareId }),
+        StackActions.replace("NewTaskProject", {
+          incomingShareId: props.incomingShareId,
+          draftId: pickerDraftId,
+        }),
       );
     });
     return () => cancelAnimationFrame(frame);
   }, [
+    flow.submitting,
+    isFocused,
+    isProjectPickerReturnActive,
     isReturningToProjectPicker,
     navigation,
+    pickerDraftId,
     props.incomingShareId,
-    requestedInitialProjectAvailable,
+    hasProject,
   ]);
-  useEffect(() => {
-    if (!shareImportMountedRef.current) {
-      startedShareImportKeyRef.current = null;
-    }
-    shareImportMountedRef.current = true;
-    return () => {
-      appliedInitialProjectKeyRef.current = null;
-      shareImportMountedRef.current = false;
-      activeShareImportTokenRef.current = null;
-      cancellingShareImportKeyRef.current = null;
-    };
-  }, []);
 
-  const { beginEditingPendingTask, cancelEditingPendingTask, editingPendingTask } = flow;
-  const attemptedPendingTaskIdRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!props.pendingTaskId || editingPendingTask?.messageId === props.pendingTaskId) {
-      return;
-    }
-    // Attempt each pending task once: after it is delivered or deleted the
-    // editing session legitimately ends, and re-running must not navigate.
-    if (attemptedPendingTaskIdRef.current === props.pendingTaskId) {
-      return;
-    }
-    attemptedPendingTaskIdRef.current = props.pendingTaskId;
-    if (!beginEditingPendingTask(props.pendingTaskId)) {
-      // The queued task no longer exists (sent or deleted before opening).
-      navigation.dispatch(StackActions.replace("NewTask"));
-    }
-  }, [beginEditingPendingTask, editingPendingTask?.messageId, navigation, props.pendingTaskId]);
-
-  useEffect(() => {
-    if (!props.pendingTaskId) return;
-    return () => {
-      // Allow a later navigation for the same pending task to re-hydrate it.
-      attemptedPendingTaskIdRef.current = null;
-      cancelEditingPendingTask();
-    };
-  }, [props.pendingTaskId, cancelEditingPendingTask]);
-
-  const theme = useUniwindTheme();
-  const foregroundColor = theme["--color-foreground"];
-  const regularFontFamily = useFontFamily("regular");
-  const bodyText = useScaledTextRole("body");
-
-  // A new navigation to this mounted screen delivers a fresh initialProjectRef
-  // reference — treat it as a new request and let it apply again.
   const lastInitialProjectRefRef = useRef(props.initialProjectRef);
+  const initialPickerRef = useRef<"open" | "dismissed" | null>(null);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies the route or catalog project to the draft once projects load, or opens the picker in the navigator
   useEffect(() => {
-    // Pending-task editing owns project selection (and must not fall through
-    // to the replace("NewTask") fallback while its hydration is in flight).
-    if (props.pendingTaskId) {
+    // Reapplying the initial project would silently retarget a draft waiting for a choice.
+    if (props.draftId || (flow.draftKey !== null && !selectedProject)) {
       return;
     }
     if (lastInitialProjectRefRef.current !== props.initialProjectRef) {
@@ -466,54 +516,96 @@ export function NewTaskDraftScreen(props: {
         ) ?? null;
 
       if (directProject) {
-        // Apply the route's project once. Re-applying on every change would
-        // instantly revert environment/project switches made in the picker.
+        // Apply the route project once or picker changes would immediately revert.
         const directProjectKey = `${directProject.environmentId}:${directProject.id}`;
         if (appliedInitialProjectKeyRef.current === directProjectKey) {
           return;
         }
-        appliedInitialProjectKeyRef.current = directProjectKey;
-        if (
+        // setProject creates the draft, so it also runs when the fallback already shows this project.
+        const showsDirectProject =
+          flow.draftKey !== null &&
           selectedProject?.environmentId === directProject.environmentId &&
-          selectedProject.id === directProject.id
-        ) {
-          return;
+          selectedProject.id === directProject.id;
+        if (props.initialProjectRef?.branch) {
+          if (!showsDirectProject || !flow.draftKey) {
+            setProject(directProject, props.group);
+            return;
+          }
+          // Checkout completed before mount; local mode reuses it while worktree mode would create another.
+          updateComposerDraftSettings(flow.draftKey, {
+            workspaceSelection: {
+              mode: "local",
+              branch: props.initialProjectRef.branch,
+              worktreePath: props.initialProjectRef.worktreePath ?? null,
+              startFromOrigin: false,
+            },
+          });
         }
-        setProject(directProject);
+        appliedInitialProjectKeyRef.current = directProjectKey;
+        if (showsDirectProject) return;
+        setProject(directProject, props.group);
         return;
       }
 
-      if (projects.length > 0) {
-        // Never fall through to the flow provider's temporary first-project
-        // default. Return to the picker with the share id intact so the user
-        // can choose an available destination.
+      // The route screen already waited for a share's environment, so its project is gone.
+      if ((projects.length > 0 || props.incomingShareId) && !hasExplicitProject) {
+        // oxlint-disable-next-line react/set-state-in-effect -- A missing initial project needs a picker only until the draft has its own selection.
         setIsReturningToProjectPicker(true);
       }
       return;
     }
 
-    const selection = resolveDraftProjectSelection(selectedProjectKey, projects, projectScopes);
+    const preferences = appAtomRegistry.get(mobilePreferencesAtom);
+    const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
+    const selection = resolveDraftProjectSelection(
+      selectedProjectKey,
+      projects,
+      pickableProjectGroups(projectScopes),
+      {
+        incomingShareId: props.incomingShareId,
+        pickerClosed: initialPickerRef.current === "open" && isFocused,
+        useLastProject: saved?.useLastProjectForNewThreads,
+        lastProject: saved?.lastThreadProject,
+      },
+    );
     if (selection.kind === "preserve") {
+      initialPickerRef.current = null;
       return;
     }
     if (selection.kind === "select") {
-      setProject(selection.project);
+      setProject(readNewThreadProject(selection.project));
       return;
     }
-
-    navigation.dispatch(StackActions.replace("NewTask"));
+    if (selection.kind === "dismiss") {
+      initialPickerRef.current = "dismissed";
+      goBack();
+      return;
+    }
+    // Open the first picker once; catalog updates must not push it again over a cancelled draft.
+    if (initialPickerRef.current !== null) {
+      return;
+    }
+    initialPickerRef.current = "open";
+    navigation.dispatch(CommonActions.navigate("NewTaskProject"));
   }, [
+    goBack,
+    hasExplicitProject,
+    isFocused,
     projectScopes,
     projects,
+    flow.draftKey,
     props.initialProjectRef,
     props.incomingShareId,
-    props.pendingTaskId,
+    props.draftId,
+    props.group,
     navigation,
     selectedProject,
     selectedProjectKey,
     setProject,
   ]);
 
+  const { loadBranches } = flow;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests the selected project's branch list from the server once per project
   useEffect(() => {
     if (!selectedProject) {
       loadedBranchesProjectKeyRef.current = null;
@@ -524,250 +616,13 @@ export function NewTaskDraftScreen(props: {
       return;
     }
     loadedBranchesProjectKeyRef.current = projectKey;
-    flow.loadBranches();
-  }, [flow.loadBranches, selectedProject]);
-
-  useEffect(() => {
-    const shareId = props.incomingShareId;
-    const draftKey = flow.draftKey;
-    const destinationProject = selectedProject;
-    const initialEnvironmentId = props.initialProjectRef?.environmentId;
-    const initialProjectId = props.initialProjectRef?.projectId;
-    const selectedProjectMatchesRoute =
-      !initialEnvironmentId ||
-      !initialProjectId ||
-      (destinationProject?.environmentId === initialEnvironmentId &&
-        destinationProject.id === initialProjectId);
-    if (
-      !shareId ||
-      !draftKey ||
-      !destinationProject ||
-      !selectedProjectMatchesRoute ||
-      cancelledIncomingShareId === shareId
-    ) {
-      return;
-    }
-    const importKey = `${shareId}:${draftKey}`;
-    if (
-      startedShareImportKeyRef.current === importKey ||
-      cancellingShareImportKeyRef.current === importKey
-    ) {
-      return;
-    }
-
-    if (!incomingShare) {
-      if (isIncomingShareUnavailable && alertedUnavailableIncomingShareIdRef.current !== shareId) {
-        alertedUnavailableIncomingShareIdRef.current = shareId;
-        Alert.alert(
-          "Shared content unavailable",
-          "The shared content is no longer in the inbox. You can continue editing this task draft.",
-        );
-      }
-      return;
-    }
-
-    if (
-      incomingShare.attachments.some((attachment) => attachment.type === "file") &&
-      selectedEnvironmentServerConfig === null
-    ) {
-      return;
-    }
-
-    if (alertedUnavailableIncomingShareIdRef.current === shareId) {
-      alertedUnavailableIncomingShareIdRef.current = null;
-    }
-    startedShareImportKeyRef.current = importKey;
-    const draftBackup =
-      shareImportDraftBackupRef.current.get(importKey) ?? getComposerDraftSnapshot(draftKey);
-    shareImportDraftBackupRef.current.set(importKey, draftBackup);
-    const importToken = Symbol(importKey);
-    let didReserveShare = false;
-    let didConsumeShare = false;
-    let needsDraftRestore = false;
-    activeShareImportTokenRef.current = importToken;
-    setImportingShareKey(importKey);
-    void (async () => {
-      await reserveShare(shareId, {
-        environmentId: String(destinationProject.environmentId),
-        projectId: String(destinationProject.id),
-      });
-      didReserveShare = true;
-      if (
-        !shareImportMountedRef.current ||
-        activeShareImportTokenRef.current !== importToken ||
-        latestDraftKeyRef.current !== draftKey ||
-        latestIncomingShareIdRef.current !== shareId
-      ) {
-        return;
-      }
-      const selectedAttachments = selectIncomingShareAttachmentsForServer({
-        attachments: incomingShare.attachments,
-        serverConfig: appAtomRegistry.get(
-          serverEnvironment.configValueAtom(destinationProject.environmentId),
-        ),
-      });
-      if (selectedAttachments.status === "pending") {
-        throw new Error("Server attachment support is still loading.");
-      }
-      needsDraftRestore = true;
-      const { skippedAttachmentCount } = await mergeComposerDraftContent(draftKey, {
-        text: incomingShare.text,
-        attachments: selectedAttachments.attachments,
-        sourceShareId: shareId,
-      });
-      if (
-        !shareImportMountedRef.current ||
-        activeShareImportTokenRef.current !== importToken ||
-        latestDraftKeyRef.current !== draftKey ||
-        latestIncomingShareIdRef.current !== shareId
-      ) {
-        // The durable reservation makes an interrupted transfer resume only
-        // in this project instead of copying into a second project draft.
-        return;
-      }
-      await consumeShare(shareId);
-      didConsumeShare = true;
-      // The consumed inbox draft was the last owner of files that never made
-      // it into the composer draft (unsupported server, oversize, limit
-      // skips). Release them before any early return: an unmount or a
-      // superseding import must not leak them, and the sweep re-checks
-      // ownership so it cannot delete a file another draft picked up.
-      const retainedAttachmentIds = new Set(
-        getComposerDraftSnapshot(draftKey).attachments.map((attachment) => attachment.id),
-      );
-      scheduleUnusedComposerAttachmentCleanup(
-        incomingShare.attachments.filter((attachment) => !retainedAttachmentIds.has(attachment.id)),
-      );
-      if (!shareImportMountedRef.current || activeShareImportTokenRef.current !== importToken) {
-        return;
-      }
-      const warnings = [...incomingShare.warnings, ...selectedAttachments.warnings];
-      if (skippedAttachmentCount > 0) {
-        warnings.push(
-          `${skippedAttachmentCount} shared file${skippedAttachmentCount === 1 ? " was" : "s were"} skipped because this draft reached the attachment limit.`,
-        );
-      }
-      if (warnings.length > 0) {
-        Alert.alert("Some shared content was skipped", warnings.join("\n"));
-      }
-      shareImportDraftBackupRef.current.delete(importKey);
-    })()
-      .catch((error) => {
-        if (!shareImportMountedRef.current || activeShareImportTokenRef.current !== importToken) {
-          return;
-        }
-        Alert.alert(
-          "Could not import shared content",
-          error instanceof Error ? error.message : "The shared content could not be saved.",
-          [
-            {
-              text: "Cancel import",
-              style: "cancel",
-              onPress: () => {
-                const cancelImport = async (): Promise<void> => {
-                  if (!shareImportMountedRef.current) {
-                    return;
-                  }
-                  // Latch synchronously before restoring the draft. The
-                  // restore publishes atom state and can re-run the import
-                  // effect before React commits the cancelling state update.
-                  cancellingShareImportKeyRef.current = importKey;
-                  setIsCancellingShareImport(true);
-                  try {
-                    if (needsDraftRestore) {
-                      // The restore drops the share's merged-in attachments
-                      // from the draft. Sweep them only when the inbox entry
-                      // was consumed: before that, the inbox still references
-                      // these files and must keep them for a later import.
-                      const mergedAttachments = getComposerDraftSnapshot(draftKey).attachments;
-                      await restoreComposerDraftSnapshot(draftKey, draftBackup);
-                      needsDraftRestore = false;
-                      if (didConsumeShare) {
-                        scheduleUnusedComposerAttachmentCleanup(mergedAttachments);
-                      }
-                    }
-                    if (didReserveShare) {
-                      await releaseShareReservation(shareId, {
-                        environmentId: String(destinationProject.environmentId),
-                        projectId: String(destinationProject.id),
-                      });
-                    }
-                    shareImportDraftBackupRef.current.delete(importKey);
-                    if (shareImportMountedRef.current) {
-                      setIsCancellingShareImport(false);
-                      setCancelledIncomingShareId(shareId);
-                    }
-                  } catch (cancelError) {
-                    if (!shareImportMountedRef.current) {
-                      return;
-                    }
-                    Alert.alert(
-                      "Could not cancel import",
-                      cancelError instanceof Error
-                        ? cancelError.message
-                        : "The shared content could not be restored safely.",
-                      [
-                        {
-                          text: "Retry import",
-                          onPress: () => {
-                            cancellingShareImportKeyRef.current = null;
-                            setIsCancellingShareImport(false);
-                            setShareImportAttempt((attempt) => attempt + 1);
-                          },
-                        },
-                        {
-                          text: "Retry cancel",
-                          onPress: () => void cancelImport(),
-                        },
-                      ],
-                      { cancelable: false },
-                    );
-                  }
-                };
-                void cancelImport();
-              },
-            },
-            {
-              text: "Retry",
-              onPress: () => setShareImportAttempt((attempt) => attempt + 1),
-            },
-          ],
-          { cancelable: false },
-        );
-      })
-      .finally(() => {
-        if (startedShareImportKeyRef.current === importKey) {
-          // Every terminal path, including an invalidated operation, must
-          // release the synchronous start latch so this transfer can retry.
-          startedShareImportKeyRef.current = null;
-        }
-        if (shareImportMountedRef.current && activeShareImportTokenRef.current === importToken) {
-          activeShareImportTokenRef.current = null;
-          setImportingShareKey(null);
-        }
-      });
-  }, [
-    consumeShare,
-    cancelledIncomingShareId,
-    flow.draftKey,
-    hasImportedIncomingShare,
-    incomingShare,
-    isIncomingShareInboxLoading,
-    isIncomingShareUnavailable,
-    props.incomingShareId,
-    props.initialProjectRef?.environmentId,
-    props.initialProjectRef?.projectId,
-    releaseShareReservation,
-    reserveShare,
-    selectedEnvironmentServerConfig,
-    selectedProject,
-    shareImportAttempt,
-  ]);
+    loadBranches();
+  }, [loadBranches, selectedProject]);
 
   const selectedEnvironmentLabel =
     flow.environments.find(
       (environment) => environment.environmentId === flow.selectedEnvironmentId,
-    )?.environmentLabel ?? "Environment";
+    )?.environmentLabel ?? gt`Environment`;
   const availableCurrentBranchName =
     flow.availableBranches.find((branch) => branch.current)?.name ??
     flow.availableBranches.find((branch) => branch.isDefault)?.name ??
@@ -779,359 +634,279 @@ export function NewTaskDraftScreen(props: {
       (flow.workspaceMode === "worktree" ? availableCurrentBranchName : null),
     currentCheckoutBranch: flow.currentCheckoutBranchName,
   });
-  const selectedBranchLabel = resolveNewTaskBranchLabel({
-    branchName: selectedBranchName,
-    startFromOrigin: flow.startFromOrigin,
-    workspaceMode: flow.workspaceMode,
-  });
-  const workspaceLabel = resolveNewTaskWorkspaceLabel({
-    workspaceMode: flow.workspaceMode,
-    worktreePath: flow.selectedWorktreePath,
-  });
-  const showBranchLoading = flow.branchesLoading && flow.availableBranches.length === 0;
-
-  async function handlePickMedia(): Promise<void> {
-    if (isComposerInteractionLocked || voiceInput.isBusy) {
-      return;
-    }
-    const capabilities = selectedEnvironmentServerConfig?.environment.capabilities;
-    const result = await pickComposerMedia({
-      existingCount: flow.attachments.length,
-      maxVideoBytes:
-        capabilities?.attachmentUploads === true
-          ? capabilities.fileAttachments?.maxUploadBytes
-          : undefined,
-    });
-    const rejectedCount =
-      result.attachments.length > 0 ? flow.appendAttachments(result.attachments) : 0;
-    const problems = [
-      ...(result.error ? [result.error] : []),
-      ...(rejectedCount > 0
-        ? [`You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} attachments per message.`]
-        : []),
-    ];
-    if (problems.length > 0) {
-      Alert.alert("Could not attach photo or video", problems.join("\n\n"));
-    }
-  }
-
-  async function handlePickFiles(): Promise<void> {
-    if (isComposerInteractionLocked || voiceInput.isBusy) {
-      return;
-    }
-    const maxBytes =
-      selectedEnvironmentServerConfig?.environment.capabilities.fileAttachments?.maxUploadBytes;
-    if (maxBytes === undefined) {
-      Alert.alert("File attachments are not available on this server.");
-      return;
-    }
-    const result = await pickComposerFiles({
-      existingCount: flow.attachments.length,
-      maxBytes,
-    });
-    const rejectedCount = result.files.length > 0 ? flow.appendAttachments(result.files) : 0;
-    // The picker error and the live-cap rejection can both happen in one
-    // pick; report both in a single alert.
-    const problems = [
-      ...(result.error ? [result.error] : []),
-      ...(rejectedCount > 0
-        ? [`You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} files per message.`]
-        : []),
-    ];
-    if (problems.length > 0) {
-      Alert.alert("Could not attach file", problems.join("\n\n"));
-    }
-  }
-
-  const handleNativePasteImages = useCallback(
-    async (uris: ReadonlyArray<string>) => {
-      try {
-        const images = await convertPastedImagesToAttachments({
-          uris,
-          existingCount: flow.attachments.length,
-        });
-        if (images.length > 0) {
-          flow.appendAttachments(images);
-        }
-      } catch (error) {
-        console.error("[native paste] error converting images", error);
-      }
+  const selectedBranchLabel = resolveNewTaskBranchLabel(
+    {
+      branchName: selectedBranchName,
+      startFromOrigin: flow.startFromOrigin,
+      workspaceMode: flow.workspaceMode,
+      pullRequestReference: flow.pullRequestReference,
     },
-    [flow],
+    m,
   );
+  const workspaceLabel = resolveNewTaskWorkspaceLabel(
+    {
+      workspaceMode: flow.workspaceMode,
+      worktreePath: flow.selectedWorktreePath,
+    },
+    m,
+  );
+  const changeDraft = (text: string) => {
+    flow.setPrompt(text);
+    if (flow.workspaceMode !== "worktree" || flow.pullRequestReference) return;
+    createWorktreeWhileTyping(
+      appAtomRegistry,
+      vcsEnvironment,
+      selectedEnvironmentServerConfig,
+      flow.selectedProject,
+      selectedBranchName,
+      flow.startFromOrigin,
+    );
+  };
+  const showBranchLoading =
+    environmentConnected && flow.branchesLoading && flow.availableBranches.length === 0;
 
-  async function handleStart(): Promise<void> {
-    if (voiceInput.blocksSubmission) return;
+  const {
+    onPickDraftMedia: handlePickMedia,
+    onPickDraftFiles: handlePickFiles,
+    onNativePasteImages: handleNativePasteImages,
+    onNativePasteText: handleNativePasteText,
+  } = useComposerAttachmentActions({
+    draftKey: flow.draftKey,
+    serverConfig: selectedEnvironmentServerConfig,
+    locked: isComposerInteractionLocked,
+  });
+
+  async function handleStart(): Promise<import("@t3tools/contracts/baseSchemas").MessageId | null> {
     const selectedProject = flow.selectedProject;
     const draftKey = flow.draftKey;
-    if (!selectedProject || !draftKey) {
-      return;
+    if (
+      !selectedProject ||
+      !draftKey ||
+      cloneBlocksStart ||
+      !isIncomingShareReady ||
+      isImportingShare ||
+      isComposerInteractionLocked
+    ) {
+      return null;
+    }
+    if (
+      environmentConnected &&
+      !readEnvironmentScope(selectedProject.environmentId, AuthOrchestrationOperateScope)
+    ) {
+      return null;
     }
     const draft = getComposerDraftSnapshot(draftKey);
-    // Read the latest explicit pick. Antigravity selections stay unchanged
-    // when setup or a catalog change makes them unavailable.
+    if (appAtomRegistry.get(composerContextImportsAtom)[draftKey]) return null;
     const modelSelection =
       resolveSelectableModelSelection(
         selectedEnvironmentServerConfig,
         draft.modelSelection ?? null,
+        selectedProject.id,
       ) ?? flow.selectedModel;
-    const workspaceMode = draft.workspaceSelection?.mode ?? flow.workspaceMode;
-    const selectedBranchName = draft.workspaceSelection?.branch ?? flow.selectedBranchName;
-    const selectedWorktreePath =
-      draft.workspaceSelection?.worktreePath ?? flow.selectedWorktreePath;
-    const startFromOrigin = draft.workspaceSelection?.startFromOrigin ?? flow.startFromOrigin;
-    const runtimeMode = draft.runtimeMode ?? flow.runtimeMode;
-    const interactionMode = resolveProviderInteractionMode(
-      selectedEnvironmentServerConfig?.providers.find(
-        (provider) => provider.instanceId === modelSelection?.instanceId,
-      ),
-      flow.planModeEnabled ? (draft.interactionMode ?? flow.interactionMode) : "default",
-    );
+    const workspaceSelection = flow.resolveWorkspaceSelection(draft.workspaceSelection);
+    const workspaceMode = workspaceSelection.mode;
+    const selectedBranchName = workspaceSelection.branch;
     const initialMessageText = draft.text.trim();
 
     if (
       attachmentBlockReason !== null ||
       !modelSelection ||
-      initialMessageText.length === 0 ||
+      (initialMessageText.length === 0 && draft.attachments.length === 0) ||
       flow.submitting ||
-      (workspaceMode === "worktree" && !selectedBranchName)
+      (workspaceMode === "worktree" && flow.isGitRepo && !selectedBranchName)
     ) {
-      return;
+      return null;
     }
     if (
       environmentConnected &&
-      isModelSelectionUnavailable(selectedEnvironmentServerConfig, modelSelection)
+      isModelSelectionUnavailable(
+        selectedEnvironmentServerConfig,
+        modelSelection,
+        selectedProject.id,
+      )
     ) {
-      Alert.alert(
-        "Antigravity model unavailable",
-        "Set up Antigravity on web or desktop, or choose another model.",
+      const { title, detail } = describeUnavailableModelSelection(
+        selectedEnvironmentServerConfig,
+        modelSelection,
+        selectedProject.id,
+        m,
       );
-      return;
+      Dialog.alert(title, detail);
+      return null;
     }
-    // A failed-send restore can leave the draft over the cap on purpose (it
-    // never drops the user's files); starting anyway would upload everything
-    // and have the server reject the turn.
+    // Recovery may retain over-cap attachments; block send before uploading a turn the server would reject.
     if (draft.attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
-      Alert.alert(
-        "Too many attachments",
-        `Remove attachments until there are at most ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS}.`,
+      Dialog.alert(
+        gt`Too many attachments`,
+        gt`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
       );
-      return;
+      return null;
     }
 
-    const editingPendingTask = flow.editingPendingTask;
-
-    if (!environmentConnected) {
-      // Offline: park the task in the outbox; the drain sends it when the
-      // environment reconnects. Editing an existing pending task re-queues it
-      // under its original identifiers.
-      const metadata = editingPendingTask
-        ? {
-            threadId: editingPendingTask.threadId,
-            commandId: editingPendingTask.commandId,
-            messageId: editingPendingTask.messageId,
-            createdAt: editingPendingTask.createdAt,
-          }
-        : makeTurnCommandMetadata();
-      const message = flow.buildPendingTaskMessage(metadata);
-      if (!message) {
-        return;
-      }
-      flow.setSubmitting(true);
-      try {
-        await enqueueThreadOutboxMessage(message);
-      } catch (error) {
-        Alert.alert(
-          "Could not queue task",
-          error instanceof Error ? error.message : "The task could not be saved to the outbox.",
-        );
-        return;
-      } finally {
-        flow.setSubmitting(false);
-      }
-      if (editingPendingTask) {
-        flow.finishEditingPendingTask();
-      } else {
-        // Drop draft-local model/workspace selections with the content. The
-        // next task re-resolves project defaults before sticky app defaults.
-        clearComposerDraftContent(draftKey, {
-          clearModelSelection: true,
-          clearWorkspaceSelection: true,
-        });
-      }
-      setSubmitNavigationAction(CommonActions.goBack());
-      return;
+    const contextBlockReason = composerContextSendBlockReason(draft.context, m);
+    if (contextBlockReason) {
+      Dialog.alert(gt`Too much context`, contextBlockReason);
+      return null;
     }
-
-    flow.setSubmitting(true);
-    // Arm the lock-screen card before the async thread creation: backgrounding
-    // the app right after tapping submit would otherwise reject the foreground
-    // -only Activity start. If creation fails, the token registration's replay
-    // finds no work and ends the card within seconds.
-    armAgentAwarenessLiveActivityForLocalWork({
+    const strandedThread = threadContextsOutsideEnvironment({
+      text: draft.text,
+      records: draft.context?.records ?? [],
       environmentId: selectedProject.environmentId,
-      threadTitle: deriveThreadTitleFromPrompt(initialMessageText),
-      projectTitle: selectedProject.title,
+      linkedEnvironments: flow.linkedEnvironments,
+    })[0];
+    if (strandedThread) {
+      const owner = flow.environments.find(
+        (environment) => environment.environmentId === strandedThread.environmentId,
+      )?.environmentLabel;
+      Dialog.alert(
+        gt`Attached thread unavailable`,
+        owner === undefined
+          ? gt`"${{ title: strandedThread.title }}" is on another machine. Switch back to its machine or remove it from the draft.`
+          : gt`"${{ title: strandedThread.title }}" is on another machine. Switch back to ${{ owner }} or remove it from the draft.`,
+      );
+      return null;
+    }
+
+    const message = flow.buildPendingTaskMessage(creationMetadata, {
+      currentCheckoutBranch: queuesInsteadOfStarting ? null : flow.currentCheckoutBranchName,
     });
-    const creationBranch = resolveProjectThreadCreationBranch({
-      workspaceMode,
-      selectedBranch: selectedBranchName,
-      currentCheckoutBranch: flow.currentCheckoutBranchName,
-    });
-    const result = await createProjectThread({
-      project: selectedProject,
-      modelSelection,
-      envMode: workspaceMode,
-      branch: creationBranch,
-      worktreePath: workspaceMode === "worktree" ? null : selectedWorktreePath,
-      startFromOrigin,
-      runtimeMode,
-      interactionMode,
-      initialMessageText,
-      initialAttachments: draft.attachments,
-      onAttachmentsUploaded: async (attachments) => {
-        flow.replaceAttachments(attachments);
-        await flushComposerDrafts();
-      },
-      ...(editingPendingTask
-        ? {
-            turnMetadata: {
-              threadId: editingPendingTask.threadId,
-              commandId: editingPendingTask.commandId,
-              messageId: editingPendingTask.messageId,
-              createdAt: editingPendingTask.createdAt,
-            },
-          }
-        : {}),
-    });
+    if (!message) {
+      return null;
+    }
+    // Persist locally before clearing or leaving the draft; server setup runs on the thread.
+    flow.setSubmitting(true);
+    const queued = await settlePromise(() => enqueueThreadOutboxMessage(message));
     flow.setSubmitting(false);
-
-    if (result._tag === "Failure") {
-      if (!isAtomCommandInterrupted(result)) {
-        const error = squashAtomCommandFailure(result);
-        Alert.alert(
-          "Could not start task",
-          error instanceof Error ? error.message : "The task could not be started.",
-        );
-      }
-      return;
+    if (AsyncResult.isFailure(queued)) {
+      const error = squashAtomCommandFailure(queued);
+      Dialog.alert(
+        gt`Could not queue task`,
+        errorDisplayMessage(error, m) ?? gt`The task could not be saved to the outbox.`,
+      );
+      return null;
     }
-
-    if (editingPendingTask) {
-      try {
-        await removeThreadOutboxMessage(editingPendingTask);
-      } catch (error) {
-        console.warn("[new-task] failed to remove delivered pending task", error);
-      }
-      flow.finishEditingPendingTask();
-    } else {
-      clearComposerDraftContent(draftKey, {
-        clearModelSelection: true,
-        clearWorkspaceSelection: true,
-      });
-    }
-    setSubmitNavigationAction(
-      StackActions.replace("Thread", {
-        environmentId: String(result.value.environmentId),
-        threadId: String(result.value.threadId),
-      }),
+    promptInputRef.current?.blur();
+    navigation.dispatch(
+      CommonActions.setParams(
+        submittedThreadParams(String(message.environmentId), String(message.threadId)),
+      ),
     );
+    // The composer has moved to the submitted thread; a pick still converting
+    // would otherwise resurrect this draft.
+    abortComposerDraftOperations(draftKey);
+    const draftSnapshot = getComposerDraftSnapshot(draftKey);
+    // The queued message owns the attachments now, so the sweep is deferred
+    // until the write confirms it.
+    clearComposerDraftContent(draftKey, {
+      clearModelSelection: true,
+      clearWorkspaceSelection: true,
+      deferAttachmentCleanup: true,
+    });
+    // The outbox already holds the task; a kill before the debounced save would bring the draft back.
+    void flushComposerDrafts().catch((error) => {
+      console.warn("[composer-drafts] failed to persist a sent draft", error);
+    });
+    scheduleUnusedComposerAttachmentCleanup(draftSnapshot.attachments);
+    return message.messageId;
   }
 
-  if (!selectedProject) {
-    return (
-      <View className="flex-1 bg-sheet" collapsable={false}>
-        {Platform.OS === "android" ? (
-          <>
-            <NativeStackScreenOptions options={{ headerShown: false }} />
-            <AndroidScreenHeader title="New Thread" onBack={() => navigation.goBack()} />
-          </>
-        ) : (
-          <NativeStackScreenOptions options={{ title: "Loading task" }} />
-        )}
-      </View>
-    );
-  }
+  // Keep the current surface until the local draft selection is ready. Publishing
+  // an empty loading surface here flashes between two already-cached threads.
+  if (!selectedProject) return null;
 
-  const isAndroid = Platform.OS === "android";
-  const canStart =
-    attachmentBlockReason === null &&
-    !modelUnavailable &&
-    Boolean(flow.selectedProject) &&
-    Boolean(flow.selectedModel) &&
-    flow.prompt.trim().length > 0 &&
-    isIncomingShareReady &&
-    !isImportingShare &&
-    !flow.submitting &&
-    !voiceInput.blocksSubmission &&
-    !(flow.workspaceMode === "worktree" && !flow.selectedBranchName);
-  const promptEditor = (
-    <ComposerEditor
-      ref={promptInputRef}
-      // The context-first screen intentionally opens with the keyboard closed.
-      // Focusing is a user action, so presenting the form sheet has one motion.
-      autoFocus={false}
-      editable={!isComposerInteractionLocked}
-      readOnly={voiceInput.freezesEditor}
-      multiline
-      scrollEnabled
-      value={flow.prompt}
-      skills={composerMenu.skills}
-      selection={composerMenu.selection}
-      onChangeText={flow.setPrompt}
-      onSelectionChange={composerMenu.onSelectionChange}
-      onFocus={() => setIsComposerFocused(true)}
-      onBlur={() => setIsComposerFocused(false)}
-      onPasteImages={(uris) => void handleNativePasteImages(uris)}
-      placeholder="Ask anything…"
-      singleLineCentered={false}
-      contentInsetVertical={0}
-      style={{
-        minHeight: 72,
-        maxHeight: 160,
-        paddingVertical: 4,
-      }}
-      textStyle={{ ...bodyText, color: foregroundColor, fontFamily: regularFontFamily }}
-    />
-  );
-
-  const closeNewTask = () => {
-    void KeyboardController.dismiss({ animated: true });
-    const parentNavigation = navigation.getParent();
-    if (parentNavigation) {
-      parentNavigation.goBack();
-      return;
-    }
-    navigation.goBack();
-  };
+  const setupBlockReason =
+    isIncomingShareReady && !isImportingShare
+      ? cloneBlocksStart
+        ? gt`Wait for the project clone to finish.`
+        : flow.submitting
+          ? gt`Starting the thread…`
+          : flow.workspaceMode === "worktree" &&
+              (!flow.isGitRepoKnown || (flow.isGitRepo && !flow.selectedBranchName))
+            ? gt`Choose a base branch before creating a worktree.`
+            : null
+      : gt`Wait for shared content to finish importing.`;
   const chooseProject = () => {
     if (isComposerInteractionLocked) {
       return;
     }
     promptInputRef.current?.blur();
     void KeyboardController.dismiss({ animated: true });
-    navigation.dispatch(StackActions.push("NewTask", { incomingShareId: props.incomingShareId }));
+    navigation.navigate("NewTaskProject", { incomingShareId: props.incomingShareId });
   };
-  const openContextPicker = (routeName: "NewTaskBranch" | "NewTaskEnvironment") => {
+  const openContextPicker = (
+    routeName: "NewTaskBranch" | "NewTaskEnvironment" | "NewTaskRepositories",
+  ) => {
     if (isComposerInteractionLocked) {
       return;
     }
     promptInputRef.current?.blur();
     void KeyboardController.dismiss({ animated: true });
-    navigation.dispatch(StackActions.push(routeName));
+    navigation.navigate(routeName);
   };
 
-  const hero = (
+  const environmentControl = (
+    <DraftEnvironmentControl
+      connected={environmentConnected}
+      showsOffline={showsOffline}
+      label={selectedEnvironmentLabel}
+      machineKind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
+      disabled={isComposerInteractionLocked}
+      locked={machineLocked}
+      onChooseEnvironment={() => openContextPicker("NewTaskEnvironment")}
+    />
+  );
+  const shareUnavailableNotice = isIncomingShareUnavailable ? (
+    <Text textRole="footnote" className="text-center text-foreground-muted">
+      <T>The shared content is no longer in the inbox. You can continue editing this task draft.</T>
+    </Text>
+  ) : null;
+  const headingParts = gt`What should we build in ${{ project: HEADING_PROJECT_SLOT }}?`.split(
+    HEADING_PROJECT_SLOT,
+  );
+  const headingBefore = headingParts[0] ?? "";
+  const headingAfter = headingParts[1] ?? "";
+  const headingBreak = headingBefore.trimEnd().lastIndexOf(" ");
+  const headingFirstLine = headingBreak < 0 ? headingBefore : headingBefore.slice(0, headingBreak);
+  const headingLead = headingBreak < 0 ? "" : headingBefore.slice(headingBreak + 1);
+  const groupNote = (
+    <DraftGroupNote
+      draftKey={flow.draftKey}
+      sendsToGroup={selectedEnvironmentServerConfig?.settings.threadGroupsEnabled === true}
+    />
+  );
+  const hero = flow.isScratchDraft ? (
+    <View className="items-center gap-2 px-6" testID="new-task-hero">
+      <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
+        <T>What should we work on?</T>
+      </Text>
+      <View className="flex-row flex-wrap items-center justify-center gap-x-1">
+        <ComposerInlineControl
+          accessibilityHint={gt`Opens the project picker`}
+          accessibilityLabel={gt`No project`}
+          chevronDirection="right"
+          disabled={isComposerInteractionLocked}
+          icon="folder"
+          label={gt`No project`}
+          onPress={chooseProject}
+        />
+        {environmentControl}
+      </View>
+      {groupNote}
+      {shareUnavailableNotice}
+    </View>
+  ) : (
     <View className="items-center gap-6 px-6" testID="new-task-hero">
       <View className="w-full items-center gap-1.5">
         <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
-          What should we build
+          {headingFirstLine}
         </Text>
         <View className="max-w-full flex-row items-center justify-center">
-          <Text className="text-2xl font-t3-medium tracking-tight text-foreground">in </Text>
+          <Text className="text-2xl font-t3-medium tracking-tight text-foreground">
+            {headingLead}
+          </Text>
           <Pressable
-            accessibilityHint="Opens the project picker"
-            accessibilityLabel={`Change project from ${selectedProject.title}`}
+            accessibilityHint={gt`Opens the project picker`}
+            accessibilityLabel={selectedProjectLabel ?? selectedProject.title}
             accessibilityRole="button"
             disabled={isComposerInteractionLocked}
             onPress={chooseProject}
@@ -1141,310 +916,336 @@ export function NewTaskDraftScreen(props: {
               className="text-2xl font-t3-medium tracking-tight text-foreground"
               numberOfLines={1}
             >
-              {selectedProject.title}
+              {selectedProjectLabel ?? selectedProject.title}
             </Text>
           </Pressable>
-          <Text className="text-2xl font-t3-medium tracking-tight text-foreground">?</Text>
+          <Text className="text-2xl font-t3-medium tracking-tight text-foreground">
+            {headingAfter}
+          </Text>
         </View>
       </View>
 
-      <ComposerInlineControl
-        accessibilityLabel={`Environment: ${selectedEnvironmentLabel}`}
-        chevronDirection="right"
-        disabled={isComposerInteractionLocked || voiceInput.isBusy}
-        iconNode={
-          <EnvironmentMachineSymbol
-            kind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
-            size={16}
-            tintColorClassName="accent-icon-muted"
-          />
-        }
-        label={`on ${selectedEnvironmentLabel}`}
-        maxWidth={260}
-        onPress={
-          flow.environments.length > 1 ? () => openContextPicker("NewTaskEnvironment") : undefined
-        }
-        showChevron={flow.environments.length > 1}
-        static={flow.environments.length <= 1}
-      />
+      {environmentControl}
+      {groupNote}
+      {shareUnavailableNotice}
     </View>
   );
-  const heroViewport = (
-    <View className="flex-1" collapsable={false}>
-      <ScrollView
-        alwaysBounceVertical={isKeyboardVisible}
-        className="flex-1"
-        contentInsetAdjustmentBehavior="never"
-        contentContainerClassName="grow items-center pb-[236px] pt-12 ios:pt-[72px]"
-        keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-        style={{ flex: 1 }}
-        testID="new-task-hero-scroll"
+  // The nested hero scroll view does not receive UIKit's automatic navigation inset in split columns.
+  const heroViewport = (headerInset: number, bottomInset: number, viewportHeight: number) =>
+    viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? null : (
+      <NativeScrollEdgeEffectsContext
+        value={{ top: "hidden", bottom: "hidden", left: "hidden", right: "hidden" }}
       >
-        {hero}
-      </ScrollView>
+        <View
+          collapsable={false}
+          style={{
+            position: "absolute",
+            top: headerInset,
+            bottom: bottomInset,
+            left: 0,
+            right: 0,
+            overflow: "hidden",
+          }}
+        >
+          <ScrollView
+            alwaysBounceVertical={false}
+            className="flex-1"
+            contentInsetAdjustmentBehavior="never"
+            contentContainerClassName="grow items-center"
+            contentContainerStyle={{ paddingVertical: 24 }}
+            keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            style={{ flex: 1 }}
+            testID="new-task-hero-scroll"
+          >
+            <View style={{ flexGrow: 1 }} />
+            {hero}
+            <View style={{ flexGrow: 2 }} />
+          </ScrollView>
+        </View>
+      </NativeScrollEdgeEffectsContext>
+    );
+
+  const contextProjectLabel = flow.isScratchDraft
+    ? gt`No project`
+    : (selectedProjectLabel ?? selectedProject.title);
+  const contextControls = (
+    <View className="flex-row items-center gap-1 px-2">
+      <View className="min-w-0 shrink">
+        <ComposerInlineControl
+          accessibilityHint={gt`Opens the project picker`}
+          accessibilityLabel={gt`Project: ${{ project: contextProjectLabel }}`}
+          chevronDirection="right"
+          disabled={isComposerInteractionLocked}
+          icon="folder"
+          label={contextProjectLabel}
+          maxWidth="100%"
+          onPress={chooseProject}
+        />
+      </View>
+      <View className="min-w-0 shrink">
+        <ComposerInlineControl
+          accessibilityLabel={
+            machineLocked
+              ? showsOffline
+                ? gt`${{ label: selectedEnvironmentLabel }}, ${{ status: gt({ context: "connection status" })`Offline` }}`
+                : environmentConnected
+                  ? gt`${{ label: selectedEnvironmentLabel }}, ${{ status: gt({ context: "connection status" })`Connected` }}`
+                  : undefined
+              : showsOffline
+                ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Offline`
+                : environmentConnected
+                  ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Connected`
+                  : undefined
+          }
+          chevronDirection="right"
+          disabled={isComposerInteractionLocked}
+          renderIcon={(size) => (
+            <EnvironmentMachineSymbol
+              kind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
+              size={size}
+              tintColorClassName="accent-icon-muted"
+            />
+          )}
+          label={selectedEnvironmentLabel}
+          maxWidth="100%"
+          static={machineLocked}
+          showChevron={!machineLocked}
+          onPress={() => openContextPicker("NewTaskEnvironment")}
+          suffix={
+            showsOffline ? <ConnectionStatusDot state="error" pulse={false} size={6} /> : null
+          }
+        />
+      </View>
     </View>
   );
 
+  const startsNewWorktree = flow.workspaceMode === "worktree";
+  const offersRepositoryChoice =
+    startsNewWorktree && (flow.worktreeRepositoryChoices?.length ?? 0) > 0;
   const workspaceControls = (
-    <View className="flex-row items-center gap-1 px-2">
-      {flow.submitting && environmentConnected && flow.workspaceMode === "worktree" ? (
-        <View
-          accessible
-          accessibilityLabel="Setting up worktree…"
-          className="h-11 w-full max-w-[260px] flex-row items-center px-2"
-        >
-          <ShimmeringWorkContent
-            icon="arrow.triangle.branch"
-            iconSubtleColor={theme["--color-icon-subtle"]}
-            label="Setting up worktree…"
-            showIcon
+    <View className="flex-row flex-wrap items-center gap-x-1 px-2">
+      <ComposerInlineControl
+        accessibilityHint={
+          flow.workspaceMode === "local"
+            ? gt`Switches to a new worktree`
+            : gt`Switches to the current checkout`
+        }
+        accessibilityLabel={workspaceLabel}
+        disabled={isComposerInteractionLocked || !(flow.isGitRepo || flow.tracksGitRepositories)}
+        renderIcon={(size) => (
+          <NewTaskWorkspaceIcon
+            workspaceMode={flow.workspaceMode}
+            worktreePath={flow.selectedWorktreePath}
+            size={size}
           />
-        </View>
-      ) : (
-        <>
-          <ComposerInlineControl
-            accessibilityHint={`Switches to ${flow.workspaceMode === "local" ? "a new worktree" : "the current checkout"}`}
-            accessibilityLabel={workspaceLabel}
-            disabled={isComposerInteractionLocked || voiceInput.isBusy}
-            iconNode={
-              <NewTaskWorkspaceIcon
-                workspaceMode={flow.workspaceMode}
-                worktreePath={flow.selectedWorktreePath}
-              />
-            }
-            label={workspaceLabel}
-            maxWidth={flow.workspaceMode === "local" ? 220 : 148}
-            onPress={() =>
-              flow.setWorkspaceMode(flow.workspaceMode === "local" ? "worktree" : "local")
-            }
-            showChevron={false}
-          />
+        )}
+        label={workspaceLabel}
+        maxWidth="100%"
+        onPress={() => flow.setWorkspaceMode(flow.workspaceMode === "local" ? "worktree" : "local")}
+        showChevron={false}
+      />
 
+      {offersRepositoryChoice ? (
+        <View className="min-w-0 shrink">
           <ComposerInlineControl
-            accessibilityLabel={`${flow.workspaceMode === "worktree" ? "Base branch" : "Branch"}: ${selectedBranchLabel}`}
+            accessibilityHint={gt`Chooses the repositories the new worktree holds`}
+            accessibilityLabel={gt`Repositories in the new worktree: ${{ selection: flow.worktreeRepositorySelection.label }}`}
             chevronDirection="right"
             disabled={isComposerInteractionLocked}
+            icon="folder.badge.plus"
+            label={flow.worktreeRepositorySelection.label}
+            maxWidth="100%"
+            onPress={() => {
+              flow.refreshWorktreeRepositoryChoices();
+              openContextPicker("NewTaskRepositories");
+            }}
+            {...(flow.worktreeRepositorySelection.needsChoice ? { tone: "warning" as const } : {})}
+          />
+        </View>
+      ) : null}
+      {startsNewWorktree && !flow.isGitRepo ? (
+        <View className="min-h-8 min-w-0 shrink justify-center px-2">
+          <Text className="text-sm text-foreground-muted" numberOfLines={1}>
+            <T>Each repository starts from its own default branch</T>
+          </Text>
+        </View>
+      ) : (
+        <View className="min-w-0 shrink">
+          <ComposerInlineControl
+            accessibilityLabel={
+              startsNewWorktree
+                ? gt`Base branch: ${{ branch: selectedBranchLabel }}`
+                : gt`Branch: ${{ branch: selectedBranchLabel }}`
+            }
+            chevronDirection="right"
+            disabled={isComposerInteractionLocked || !flow.isGitRepo}
             icon="arrow.triangle.branch"
-            label={showBranchLoading ? "Loading branches…" : selectedBranchLabel}
-            maxWidth={190}
+            label={showBranchLoading ? gt`Loading branches…` : selectedBranchLabel}
+            maxWidth="100%"
             onPress={() => openContextPicker("NewTaskBranch")}
           />
-        </>
+        </View>
       )}
     </View>
   );
 
-  const composerDock = (
-    <View className="bg-sheet px-[12px] pt-1" style={{ paddingBottom: controlsBottomPadding }}>
-      {!voiceInput.isBusy && composerMenu.trigger && composerMenu.items.length > 0 ? (
-        <View className="mb-2">
-          <ComposerCommandPopover
-            items={composerMenu.items}
-            triggerKind={composerMenu.trigger.kind}
-            isLoading={composerMenu.isLoading}
-            onSelect={composerMenu.onSelect}
+  const draftControls = (viewportHeight: number) => (
+    <View className="pb-1">
+      {projectClone && projectClone.phase !== "done" && selectedProject ? (
+        <View className="px-1 pb-2">
+          <ProjectCloneBanner
+            clone={projectClone}
+            onCancel={() =>
+              void runCloneAction(gt`Failed to cancel clone`, () =>
+                cancelProjectClone({
+                  environmentId: selectedProject.environmentId,
+                  input: { projectId: selectedProject.id },
+                }),
+              )
+            }
+            onRetry={() =>
+              void runCloneAction(gt`Failed to retry clone`, () =>
+                retryProjectClone({
+                  environmentId: selectedProject.environmentId,
+                  input: { projectId: selectedProject.id },
+                }),
+              )
+            }
+            onRemove={() => void removeClonedProject()}
           />
         </View>
       ) : null}
-      <View className="pb-1">{workspaceControls}</View>
-
-      {modelUnavailable ? (
-        <Pressable
-          accessibilityRole="button"
-          className="px-3 py-2"
-          disabled={isComposerInteractionLocked}
-          onPress={settingsSheetPresentation.open}
-        >
-          <Text className="text-xs text-foreground">Model unavailable. Open model settings.</Text>
-        </Pressable>
-      ) : null}
-
-      <ComposerSurface
-        style={{
-          borderRadius: 26,
-          minHeight: 140,
-          overflow: "hidden",
-          paddingBottom: 6,
-          paddingTop: 14,
-        }}
-      >
-        {flow.attachments.length > 0 ? (
-          <View className="px-[14px] pb-2.5">
-            <ComposerAttachmentStrip
-              environmentId={selectedProject.environmentId}
-              attachments={flow.attachments}
-              imageBorderRadius={16}
-              imageSize={72}
-              onRemove={
-                isComposerInteractionLocked || voiceInput.isBusy
-                  ? () => undefined
-                  : flow.removeAttachment
-              }
-              onPressPreview={
-                isComposerInteractionLocked || voiceInput.isBusy ? undefined : openFilePreview
-              }
-              onPressVideo={
-                isComposerInteractionLocked || voiceInput.isBusy ? undefined : openVideoPreview
-              }
-            />
-          </View>
-        ) : null}
-
-        <View className="px-[14px]">{promptEditor}</View>
-        <View className="h-1" />
-
-        <Animated.View layout={COMPOSER_LAYOUT_TRANSITION} collapsable={false}>
-          <ComposerDictationToolbar showsDictation={isVoiceInputPresented}>
-            <ComposerToolbarRow
-              paddingBottom={0}
-              paddingHorizontal={0}
-              paddingTop={0}
-              style={{ gap: 0 }}
-            >
-              <ComposerDictationCancelAction
-                presentation={voicePresentation}
-                onCancel={voiceInput.cancel}
-              />
-              {isVoiceInputPresented ? (
-                <ComposerDictationStatus
-                  audioLevels={voiceInput.audioLevels}
-                  elapsedSeconds={voiceInput.elapsedSeconds}
-                  phase={voiceInput.state.phase}
-                  presentation={voicePresentation}
-                  onDismissError={voiceInput.cancel}
-                />
-              ) : (
-                <>
-                  <ComposerAttachmentButton
-                    disabled={isComposerInteractionLocked}
-                    supportsFiles={Boolean(
-                      selectedEnvironmentServerConfig?.environment.capabilities.fileAttachments,
-                    )}
-                    onPickMedia={handlePickMedia}
-                    onPickFiles={handlePickFiles}
-                  />
-                  <ComposerToolbarScroller align="end" contentPaddingRight={0} fadeSurface="sheet">
-                    <ComposerInlineControl
-                      accessibilityLabel="Model and reasoning settings"
-                      disabled={isComposerInteractionLocked}
-                      emphasized
-                      iconNode={
-                        <ProviderIcon
-                          provider={flow.selectedModelOption?.providerDriver}
-                          size={16}
-                        />
-                      }
-                      label={flow.selectedModelOption?.label ?? "Choose model"}
-                      maxWidth={152}
-                      onPress={settingsSheetPresentation.open}
-                    />
-                    {flow.planModeEnabled ? (
-                      <ComposerInlineControl
-                        accessibilityHint={`Switches to ${flow.interactionMode === "plan" ? "Build" : "Plan"} mode`}
-                        accessibilityLabel={`Interaction mode: ${flow.interactionMode === "plan" ? "Plan" : "Build"}`}
-                        disabled={isComposerInteractionLocked}
-                        emphasized
-                        icon={
-                          flow.interactionMode === "plan"
-                            ? { ios: "list.bullet.clipboard", android: "auto_awesome" }
-                            : { ios: "hammer", android: "construction" }
-                        }
-                        label={flow.interactionMode === "plan" ? "Plan" : "Build"}
-                        onPress={() =>
-                          flow.setInteractionMode(
-                            flow.interactionMode === "plan" ? "default" : "plan",
-                          )
-                        }
-                        showChevron={false}
-                      />
-                    ) : null}
-                  </ComposerToolbarScroller>
-                </>
-              )}
-              <ComposerDictationPrimaryAction
-                state={voiceInput.state}
-                presentation={voicePresentation}
-                isAvailable={voiceInput.isAvailable}
-                disabled={isIncomingShareTransferPending || isImportingShare || flow.submitting}
-                onStart={voiceInput.start}
-                onConfirm={voiceInput.stop}
-                onCancel={voiceInput.cancel}
-              />
-              {voicePresentation.showsSend ? (
-                <ComposerActionButton
-                  accessibilityLabel={
-                    attachmentBlockReason ??
-                    (flow.submitting
-                      ? "Starting task"
-                      : environmentConnected
-                        ? "Start task"
-                        : "Queue task")
-                  }
-                  disabled={!canStart}
-                  icon={environmentConnected ? "arrow.up" : "tray.and.arrow.up"}
-                  onPress={() => void handleStart()}
-                  variant="primary"
-                />
-              ) : null}
-            </ComposerToolbarRow>
-          </ComposerDictationToolbar>
-        </Animated.View>
-      </ComposerSurface>
-      <VideoPreviewModal source={previewVideo} onRequestClose={closeMediaPreview} />
-      <FilePreviewModal source={previewFile} onRequestClose={closeMediaPreview} />
+      {viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? contextControls : null}
+      {flow.canChooseWorkspace ? workspaceControls : null}
     </View>
   );
 
-  if (isAndroid) {
+  if (!flow.selectedModel) {
     return (
-      <View className="flex-1 bg-sheet" collapsable={false}>
-        <NativeStackScreenOptions options={{ headerShown: false }} />
-        <AndroidScreenHeader title="New task" onBack={closeNewTask} />
-        {heroViewport}
-
-        <KeyboardStickyView
-          style={{ position: "absolute", bottom: 0, left: 0, right: 0 }}
-          offset={{ closed: 0, opened: keyboardOpenedOffset }}
-        >
-          {composerDock}
+      <ThreadScreenFallback header={<AppBar title={gt`New thread`} onBack={goBack} />}>
+        <KeyboardStickyView pointerEvents="box-none" style={{ flex: 1 }}>
+          <View pointerEvents="box-none" className="flex-1 justify-end gap-3 p-4">
+            {environmentControl}
+            <Text className="text-foreground-muted">
+              {environmentConnected && selectedEnvironmentServerConfig ? (
+                <T>
+                  Your draft is saved on this device. <Var>{selectedEnvironmentLabel}</Var> has no
+                  model available. Install or sign in to a provider there to choose one.
+                </T>
+              ) : (
+                <T>
+                  Your draft is saved on this device. Connect to an environment to choose its first
+                  model.
+                </T>
+              )}
+            </Text>
+            <ComposerEditor
+              draftKey={flow.draftKey}
+              value={flow.prompt}
+              onChangeText={flow.setPrompt}
+              placeholder={gt`Ask anything`}
+              multiline
+              style={{ minHeight: 64 }}
+            />
+          </View>
         </KeyboardStickyView>
-      </View>
+      </ThreadScreenFallback>
     );
   }
-
+  const thread = draftThreadShell(
+    {
+      environmentId: selectedProject.environmentId,
+      projectId: selectedProject.id,
+      threadId: ThreadId.make(creationMetadata.threadId),
+      modelSelection: flow.selectedModel,
+      runtimeMode: flow.runtimeMode,
+      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      branch: flow.selectedBranchName,
+      worktreePath: flow.selectedWorktreePath,
+      createdAt: creationMetadata.createdAt,
+    },
+    m,
+  );
   return (
-    <View className="flex-1 bg-sheet" collapsable={false}>
-      <NativeStackScreenOptions
-        options={{
-          headerBackVisible: false,
-          headerShadowVisible: false,
-          title: "",
+    <>
+      <ThreadScreenBinding
+        environmentId={selectedProject.environmentId}
+        header={
+          <DraftThreadHeader thread={thread} project={selectedProject} cwd={flow.workspaceCwd} />
+        }
+        draftMode={{
+          content: heroViewport,
+          controls: draftControls,
+          editorRef: promptInputRef,
+          sendBlockedReason: setupBlockReason,
+          interactionLocked: isComposerInteractionLocked,
         }}
+        canOperateThread={canOperate}
+        selectedThread={thread}
+        selectedThreadDetailRef={null}
+        contentPresentation={{ kind: "ready" }}
+        screenTone={connectionTone(
+          connectionState,
+          environmentRuntime?.connectionAwaitingApproval === true,
+          m,
+        )}
+        connectionError={
+          environmentRuntime ? runtimeConnectionErrorText(environmentRuntime, m) : null
+        }
+        environmentLabel={selectedEnvironmentLabel}
+        feedbackSubmissions={[]}
+        onDismissFeedback={() => {}}
+        selectedThreadFeed={[]}
+        activityRun={null}
+        activeWorkStartedAt={null}
+        isCompacting={false}
+        creationState={null}
+        activePendingApproval={null}
+        activePendingApprovals={[]}
+        respondingApprovalId={null}
+        activePendingUserInput={null}
+        activePendingUserInputDrafts={{}}
+        activePendingUserInputAnswers={null}
+        respondingUserInputId={null}
+        connectionStateLabel={connectionState}
+        activeThreadBusy={false}
+        canStopThread={false}
+        queuedRunEdit={null}
+        composerDraftKey={flow.draftKey}
+        followUpBehavior="queue"
+        canSteerActiveTurn={false}
+        isSavingQueuedEdit={false}
+        onCancelQueuedRunEdit={() => {}}
+        onRemoveQueuedEditAttachment={() => {}}
+        projectWorkspaceRoot={selectedProject.workspaceRoot}
+        threadCwd={flow.workspaceCwd}
+        selectedThreadQueueCount={0}
+        queuedMessages={[]}
+        dispatchingMessageId={null}
+        serverConfig={selectedEnvironmentServerConfig}
+        usesAutomaticContentInsets
+        onOpenConnectionEditor={() => navigation.navigate("Connections")}
+        onChangeDraftMessage={changeDraft}
+        onPickDraftMedia={handlePickMedia}
+        onPickDraftFiles={handlePickFiles}
+        onNativePasteImages={handleNativePasteImages}
+        onNativePasteText={handleNativePasteText}
+        onRemoveDraftImage={flow.removeAttachment}
+        onStopThread={() => {}}
+        onResumeQueue={null}
+        onSendMessage={handleStart}
+        offersSideChat={false}
+        onSendCommand={async () => null}
+        onReconnectEnvironment={() => onReconnectEnvironment(selectedProject.environmentId)}
+        canSwitchThreadProvider
+        onRespondToApproval={async () => {}}
+        onSelectUserInputOption={() => {}}
+        onChangeUserInputCustomAnswer={() => {}}
+        onSubmitUserInput={async () => {}}
+        onDismissUserInput={async () => {}}
       />
-      <NativeHeaderToolbar placement="left">
-        <NativeHeaderToolbar.Button
-          accessibilityLabel="Cancel new task"
-          label="Cancel"
-          onPress={closeNewTask}
-        />
-      </NativeHeaderToolbar>
-
-      {heroViewport}
-      <KeyboardStickyView
-        pointerEvents="box-none"
-        style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0 }}
-        offset={{ closed: 0, opened: keyboardOpenedOffset }}
-      >
-        <Animated.View
-          layout={COMPOSER_LAYOUT_TRANSITION}
-          pointerEvents="box-none"
-          style={{ position: "absolute", bottom: 0, left: 0, right: 0 }}
-        >
-          {composerDock}
-        </Animated.View>
-      </KeyboardStickyView>
-    </View>
+    </>
   );
 }

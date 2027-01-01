@@ -1,132 +1,130 @@
-import { EnvironmentAuthInvalidError } from "@t3tools/contracts";
-import {
-  RelayAuthInvalidError,
-  RelayEnvironmentEndpointTimedOutError,
-} from "@t3tools/contracts/relay";
+import { EnvironmentAuthInvalidError } from "@t3tools/contracts/environmentHttp";
+import { RelayEnvironmentConnectNotAuthorizedError } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
+  isHostCredentialRefusal,
   mapManagedRelayError,
   mapRemoteDpopEnvironmentError,
   mapRemoteEnvironmentError,
 } from "./errors.ts";
-import { DPOP_RETRY_HINT, DPOP_UNKNOWN_HINT } from "../relay/errorPresentation.ts";
-import { ManagedRelayRequestFailedError } from "../relay/managedRelay.ts";
-import { NETWORK_BLOCKING_HINT } from "../errors/network.ts";
+import { loopbackPairingBlock } from "./lanPairingErrors.ts";
 import { RemoteEnvironmentAuthFetchError, RemoteEnvironmentAuthTimeoutError } from "../rpc/http.ts";
+import { ManagedRelayRequestFailedError } from "../relay/managedRelay.ts";
 
 describe("mapManagedRelayError", () => {
-  it("keeps a timeout reported by the relay distinct from a local network failure", () => {
-    const relayError = new RelayEnvironmentEndpointTimedOutError({
-      code: "environment_endpoint_timed_out",
-      traceId: "trace-server-timeout",
-    });
-    const mapped = mapManagedRelayError(
-      new ManagedRelayRequestFailedError({
-        action: "connect relay environment",
-        cause: relayError,
-        relayError,
-      }),
-    );
-    expect(mapped).toMatchObject({
-      reason: "timeout",
-      detail: "Relay timed out while contacting the environment endpoint.",
-      traceId: "trace-server-timeout",
-    });
-  });
-
-  it("presents clock skew as one possible cause for a generic DPoP error", () => {
-    const mapped = mapManagedRelayError(
-      new ManagedRelayRequestFailedError({
-        action: "connect relay environment",
-        cause: new Error("request failed"),
-        relayError: new RelayAuthInvalidError({
-          code: "auth_invalid",
-          reason: "invalid_dpop",
-          traceId: "trace-1",
+  it("retries a tunnel that is still being set up, and blocks other refusals", () => {
+    const mapConnectRefusal = (reason: RelayEnvironmentConnectNotAuthorizedError["reason"]) => {
+      const relayError = new RelayEnvironmentConnectNotAuthorizedError({
+        code: "environment_connect_not_authorized",
+        reason,
+        traceId: "trace-connect-refused",
+      });
+      return mapManagedRelayError(
+        new ManagedRelayRequestFailedError({
+          action: "connect relay environment",
+          cause: relayError,
+          relayError,
         }),
-        traceId: "trace-1",
-      }),
-    );
+      );
+    };
 
-    expect(mapped).toMatchObject({
+    expect(mapConnectRefusal("managed_endpoint_allocation_not_ready")).toMatchObject({
+      _tag: "ConnectionTransientError",
+      reason: "endpoint-unavailable",
+      detail: "The environment's T3 Connect tunnel is still being set up.",
+      traceId: "trace-connect-refused",
+    });
+    expect(mapConnectRefusal("endpoint_provider_not_managed")).toMatchObject({
       _tag: "ConnectionBlockedError",
-      reason: "authentication",
-      detail: `Relay rejected the DPoP proof. ${DPOP_UNKNOWN_HINT}`,
-      traceId: "trace-1",
+      reason: "permission",
+      detail: expect.stringContaining("turn T3 Connect on"),
     });
-  });
-
-  it("uses a neutral hint when the relay identifies a non-clock DPoP error", () => {
-    const mapped = mapManagedRelayError(
-      new ManagedRelayRequestFailedError({
-        action: "connect relay environment",
-        cause: new Error("request failed"),
-        relayError: new RelayAuthInvalidError({
-          code: "auth_invalid",
-          reason: "invalid_dpop",
-          dpopFailureReason: "key_mismatch",
-          traceId: "trace-1",
-        }),
-      }),
-    );
-
-    expect(mapped.message).toBe(`Relay rejected the DPoP proof. ${DPOP_RETRY_HINT}`);
+    expect(mapConnectRefusal(undefined)).toMatchObject({
+      _tag: "ConnectionBlockedError",
+      reason: "permission",
+    });
   });
 });
 
-describe("mapRemoteDpopEnvironmentError", () => {
-  it("keeps relay descriptor auth failures distinct from DPoP proof failures", () => {
-    const error = new EnvironmentAuthInvalidError({
+describe("mapRemoteEnvironmentError / mapRemoteDpopEnvironmentError", () => {
+  it("maps expired and revoked sessions without adding a clock-skew hint", () => {
+    const expired = new EnvironmentAuthInvalidError({
       code: "auth_invalid",
       reason: "invalid_credential",
-      traceId: "trace-descriptor",
+      credentialFailureReason: "session_expired",
+      traceId: "trace-expired",
     });
-    expect(mapRemoteEnvironmentError(error, "relay").message).toBe(
-      "The environment credential is invalid.",
-    );
-    expect(mapRemoteDpopEnvironmentError(error).message).toBe(
-      `The environment credential is invalid. ${DPOP_UNKNOWN_HINT}`,
-    );
-  });
-
-  it.each([
-    new RemoteEnvironmentAuthFetchError({
-      message: "Failed to fetch remote environment endpoint.",
-      cause: new TypeError("Failed to fetch"),
-    }),
-    new RemoteEnvironmentAuthTimeoutError("https://environment.example.test", 10_000),
-  ])("suggests another network when the relay endpoint cannot be reached: $_tag", (error) => {
-    const mapped = mapRemoteDpopEnvironmentError(error);
-    expect(mapped).toMatchObject({
-      _tag: "ConnectionTransientError",
-      detail: `${error.message} ${NETWORK_BLOCKING_HINT}`,
+    const mappedDirect = mapRemoteEnvironmentError(expired, "direct");
+    expect(mappedDirect).toMatchObject({
+      _tag: "ConnectionBlockedError",
+      reason: "authentication",
+      failureCause: "session_expired",
+      detail: "The environment session has expired.",
+      hop: "server",
+      via: "direct",
     });
-  });
+    expect(isHostCredentialRefusal(mappedDirect)).toBe(true);
 
-  it("does not present a generic environment auth error as confirmed clock skew", () => {
-    const mapped = mapRemoteDpopEnvironmentError(
+    const mappedDpop = mapRemoteDpopEnvironmentError(expired, "direct");
+    expect(mappedDpop).toMatchObject({
+      _tag: "ConnectionBlockedError",
+      reason: "authentication",
+      failureCause: "session_expired",
+      detail: "The environment session has expired.",
+    });
+    expect(mappedDpop.detail).not.toContain("clock skew");
+
+    const revoked = mapRemoteDpopEnvironmentError(
       new EnvironmentAuthInvalidError({
         code: "auth_invalid",
         reason: "invalid_credential",
-        traceId: "trace-1",
+        credentialFailureReason: "session_revoked",
+        traceId: "trace-revoked",
       }),
+      "direct",
     );
-
-    expect(mapped.message).toBe(`The environment credential is invalid. ${DPOP_UNKNOWN_HINT}`);
+    expect(revoked).toMatchObject({
+      _tag: "ConnectionBlockedError",
+      reason: "authentication",
+      failureCause: "session_revoked",
+      detail: "The environment session was revoked.",
+    });
+    expect(isHostCredentialRefusal(revoked)).toBe(true);
   });
 
-  it("uses a neutral hint for a non-clock DPoP error from a new server", () => {
-    const mapped = mapRemoteDpopEnvironmentError(
-      new EnvironmentAuthInvalidError({
-        code: "auth_invalid",
-        reason: "invalid_credential",
-        dpopFailureReason: "key_mismatch",
-        traceId: "trace-1",
-      }),
-    );
+  it("maps missing credentials and non-clock DPoP proof failures to distinct causes", () => {
+    expect(
+      mapRemoteEnvironmentError(
+        new EnvironmentAuthInvalidError({
+          code: "auth_invalid",
+          reason: "missing_credential",
+          traceId: "trace-missing",
+        }),
+        "direct",
+      ),
+    ).toMatchObject({
+      _tag: "ConnectionBlockedError",
+      reason: "authentication",
+      failureCause: "missing_credential",
+      detail: "The environment did not receive credentials for this request.",
+    });
 
-    expect(mapped.message).toBe(`The environment credential is invalid. ${DPOP_RETRY_HINT}`);
+    expect(
+      mapRemoteDpopEnvironmentError(
+        new EnvironmentAuthInvalidError({
+          code: "auth_invalid",
+          reason: "invalid_credential",
+          dpopFailureReason: "request_mismatch",
+          traceId: "trace-dpop",
+        }),
+        "direct",
+      ),
+    ).toMatchObject({
+      _tag: "ConnectionBlockedError",
+      reason: "authentication",
+      failureCause: "dpop_proof_rejected",
+    });
   });
 });
 
@@ -142,27 +140,46 @@ describe("mapRemoteEnvironmentError LAN pairing", () => {
       _tag: "ConnectionTransientError",
       reason: "network",
     });
-    expect(mapped.message).toContain("Nothing is accepting connections");
+    expect(mapped.message).toContain("Nothing is accepting connections on 192.168.1.9");
     expect(mapped.message).toContain("Network access");
   });
 
   it("explains a timeout as the wrong Wi-Fi or a blocked port", () => {
     const mapped = mapRemoteEnvironmentError(
-      new RemoteEnvironmentAuthTimeoutError("http://192.168.1.9:3773/", 10_000),
+      new RemoteEnvironmentAuthTimeoutError({
+        requestUrl: "http://192.168.1.9:3773/",
+        timeoutMs: 10_000,
+      }),
     );
     expect(mapped.reason).toBe("timeout");
     expect(mapped.message).toContain("Timed out reaching 192.168.1.9");
     expect(mapped.message).toContain("wrong Wi-Fi");
   });
 
-  it("rejects a localhost pairing URL with a phone-facing explanation", () => {
-    const mapped = mapRemoteEnvironmentError(
-      new RemoteEnvironmentAuthFetchError({
-        message: "Failed to fetch remote environment endpoint http://127.0.0.1:3773/.",
+  it.each(["http://127.0.0.1:3773/", "https://host.tail.ts.net/", "https://t3.example.com/"])(
+    "keeps the original error for %s, which no Wi-Fi change can fix",
+    (url) => {
+      const message = `Failed to fetch remote environment endpoint ${url}.`;
+      const error = new RemoteEnvironmentAuthFetchError({
+        message,
         cause: new TypeError("Failed to fetch"),
-      }),
-    );
-    expect(mapped.message).toContain("localhost");
-    expect(mapped.message).toContain("LAN address");
+      });
+      expect(mapRemoteEnvironmentError(error).message).toBe(message);
+    },
+  );
+});
+
+describe("loopbackPairingBlock", () => {
+  const phone = { deviceType: "mobile", surface: "mobile" } as const;
+
+  it("stops a phone from dialing its own localhost", () => {
+    const blocked = loopbackPairingBlock("http://127.0.0.1:3773/", phone);
+    expect(blocked).toMatchObject({ _tag: "ConnectionBlockedError", reason: "configuration" });
+    expect(blocked?.message).toContain("LAN address");
+  });
+
+  it("lets a phone pair over the LAN and a desktop pair with itself", () => {
+    expect(loopbackPairingBlock("http://192.168.1.9:3773/", phone)).toBeNull();
+    expect(loopbackPairingBlock("http://127.0.0.1:3773/", { deviceType: "desktop" })).toBeNull();
   });
 });

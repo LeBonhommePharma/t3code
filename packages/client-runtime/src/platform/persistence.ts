@@ -1,26 +1,39 @@
-import {
-  type EnvironmentId,
-  type OrchestrationShellSnapshot,
-  type OrchestrationThreadDetailSnapshot,
-  type ServerConfig,
-  type ThreadId,
-  type VcsListRefsResult,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { VcsListRefsResult } from "@t3tools/contracts/git";
+import type {
+  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ThreadDetailSnapshot,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { MarkedText } from "../errors/translatable.ts";
 import type { ConnectionRegistration } from "../connection/catalog.ts";
-import type { ConnectionTarget } from "../connection/model.ts";
+import type { DeferredShellSnapshot } from "../state/shellPullRequests.ts";
+import type { ConnectionTarget, PersistedConnectionTarget } from "../connection/model.ts";
+import type { ShellCacheOrigin } from "./orchestrationCache.ts";
 
-export class ConnectionPersistenceError extends Schema.TaggedErrorClass<ConnectionPersistenceError>()(
+export type { ShellCacheOrigin };
+
+export interface CachedShellSnapshot extends DeferredShellSnapshot {
+  readonly origin?: ShellCacheOrigin;
+}
+
+export class ConnectionPersistenceError extends Schema.TaggedError<ConnectionPersistenceError>()(
   "ConnectionPersistenceError",
   {
     operation: Schema.Literals([
       "list-targets",
+      "list-disabled-targets",
+      "list-pinned-targets",
       "register-connection",
+      "set-connection-routes",
       "remove-connection",
+      "set-connection-enabled",
+      "set-connection-pinned",
       "load-shell",
       "save-shell",
       "load-thread",
@@ -35,23 +48,68 @@ export class ConnectionPersistenceError extends Schema.TaggedErrorClass<Connecti
       "clear-environment",
     ]),
     message: Schema.String,
+    i18nMessage: Schema.optionalKey(MarkedText),
   },
 ) {}
 
 export class ConnectionTargetStore extends Context.Service<
   ConnectionTargetStore,
   {
+    /** As stored now, with what other tabs saved. */
     readonly list: Effect.Effect<ReadonlyArray<ConnectionTarget>, ConnectionPersistenceError>;
+    readonly listDisabled: Effect.Effect<ReadonlyArray<EnvironmentId>, ConnectionPersistenceError>;
+    /** Environments removed on this device and not registered again since. */
+    readonly listRemoved: Effect.Effect<ReadonlyArray<EnvironmentId>, ConnectionPersistenceError>;
+    /** Environments dropped with `connectOnly` and not registered again since. */
+    readonly listUnlisted: Effect.Effect<ReadonlyArray<EnvironmentId>, ConnectionPersistenceError>;
+    readonly listPinned: Effect.Effect<ReadonlyArray<EnvironmentId>, ConnectionPersistenceError>;
+    readonly listLastConnectedRoutes: Effect.Effect<
+      ReadonlyMap<EnvironmentId, string>,
+      ConnectionPersistenceError
+    >;
   }
 >()("@t3tools/client-runtime/platform/persistence/ConnectionTargetStore") {}
 
 export class ConnectionRegistrationStore extends Context.Service<
   ConnectionRegistrationStore,
   {
+    /**
+     * Records of routes missing from `routes` are dropped.
+     */
     readonly register: (
       registration: ConnectionRegistration,
+      routes: ReadonlyArray<PersistedConnectionTarget>,
+      sshTunnelClaim?: string,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
-    readonly remove: (target: ConnectionTarget) => Effect.Effect<void, ConnectionPersistenceError>;
+    /**
+     * `routes` must not be empty.
+     */
+    readonly setRoutes: (
+      environmentId: EnvironmentId,
+      routes: ReadonlyArray<PersistedConnectionTarget>,
+    ) => Effect.Effect<void, ConnectionPersistenceError>;
+    /**
+     * `connectOnly` drops just the T3 Connect routes. It is decided on the stored routes, so one
+     * that another tab saved stays. Without any left it is recorded in `listUnlisted` instead.
+     */
+    readonly remove: (
+      environmentId: EnvironmentId,
+      options?: { readonly preservePin?: boolean; readonly connectOnly?: boolean },
+    ) => Effect.Effect<void, ConnectionPersistenceError>;
+    readonly setEnabled: (
+      environmentId: EnvironmentId,
+      enabled: boolean,
+    ) => Effect.Effect<void, ConnectionPersistenceError>;
+    /** Empties `listRemoved` and `listUnlisted`. */
+    readonly forgetRemoved: Effect.Effect<void, ConnectionPersistenceError>;
+    readonly setPinned: (
+      environmentId: EnvironmentId,
+      pinned: boolean,
+    ) => Effect.Effect<void, ConnectionPersistenceError>;
+    readonly setLastConnectedRoute: (
+      environmentId: EnvironmentId,
+      routeId: string | null,
+    ) => Effect.Effect<void, ConnectionPersistenceError>;
   }
 >()("@t3tools/client-runtime/platform/persistence/ConnectionRegistrationStore") {}
 
@@ -60,30 +118,38 @@ export class EnvironmentCacheStore extends Context.Service<
   {
     readonly loadShell: (
       environmentId: EnvironmentId,
-    ) => Effect.Effect<Option.Option<OrchestrationShellSnapshot>, ConnectionPersistenceError>;
+    ) => Effect.Effect<Option.Option<CachedShellSnapshot>, ConnectionPersistenceError>;
+    /** `origin` only when the rows descend from a server snapshot. */
     readonly saveShell: (
       environmentId: EnvironmentId,
-      snapshot: OrchestrationShellSnapshot,
+      snapshot: OrchestrationV2ShellSnapshot,
+      origin?: ShellCacheOrigin,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     readonly loadThread: (
       environmentId: EnvironmentId,
       threadId: ThreadId,
     ) => Effect.Effect<
-      Option.Option<OrchestrationThreadDetailSnapshot>,
+      Option.Option<OrchestrationV2ThreadDetailSnapshot>,
       ConnectionPersistenceError
     >;
     readonly saveThread: (
       environmentId: EnvironmentId,
-      snapshot: OrchestrationThreadDetailSnapshot,
+      snapshot: OrchestrationV2ThreadDetailSnapshot,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
+    /**
+     * Saves a copy fetched for a thread nobody is reading. It writes only while
+     * `wanted()` holds and the stored copy is absent, has a lower sequence, or has another
+     * `eventLogId`, all checked at the write, and never removes a copy. Returns whether it wrote.
+     */
+    readonly saveThreadIfNewer: (
+      environmentId: EnvironmentId,
+      snapshot: OrchestrationV2ThreadDetailSnapshot,
+      wanted: () => boolean,
+    ) => Effect.Effect<boolean, ConnectionPersistenceError>;
     readonly removeThread: (
       environmentId: EnvironmentId,
       threadId: ThreadId,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
-    /**
-     * The last complete server configuration. This deliberately includes provider
-     * metadata so offline task creation can still offer the models a user last saw.
-     */
     readonly loadServerConfig: (
       environmentId: EnvironmentId,
     ) => Effect.Effect<Option.Option<ServerConfig>, ConnectionPersistenceError>;
@@ -92,8 +158,8 @@ export class EnvironmentCacheStore extends Context.Service<
       config: ServerConfig,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     /**
-     * The unfiltered branch list for a workspace. Query-specific lists are not
-     * cached because they are incomplete and unsafe to present as a full picker.
+     * Query-specific lists are not cached because they are incomplete and unsafe
+     * to present as a full picker.
      */
     readonly loadVcsRefs: (
       environmentId: EnvironmentId,
@@ -109,9 +175,8 @@ export class EnvironmentCacheStore extends Context.Service<
       cwd: string,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     /**
-     * Removes every persisted branch-list snapshot for an environment. Git ref
-     * mutations are repository-wide, and linked worktrees may have cached the
-     * same refs under different working-directory keys.
+     * Git ref mutations are repository-wide, and linked worktrees may have
+     * cached the same refs under different working-directory keys.
      */
     readonly clearVcsRefs: (
       environmentId: EnvironmentId,
