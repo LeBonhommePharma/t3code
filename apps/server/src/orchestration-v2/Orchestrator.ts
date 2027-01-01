@@ -9508,12 +9508,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         projection.runtimeRequests.some((request) => request.status === "pending") ||
-        // The user may have chosen what happens to the thread since the sweep read it.
+        // The user may have stopped the thread, or chosen what happens to it, since the sweep read it.
         (command.creationSource === "server" &&
-          !maySwitchLimitedThread(
+          (!maySwitchLimitedThread(
             threadShellFromProjection(projection),
             DateTime.toEpochMillis(yield* DateTime.now),
-          ))
+          ) ||
+            (yield* stopReachedRun(command, command.threadId, source.id))))
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,

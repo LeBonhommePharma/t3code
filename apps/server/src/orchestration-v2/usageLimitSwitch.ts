@@ -40,13 +40,16 @@ export function maySwitchLimitedThread(
     thread.lineage.relationshipToParent !== "subagent" &&
     // Turning the setting on must not restart work abandoned after an old limit.
     nowMs - (resetMs > endedMs ? resetMs : endedMs) <= MAX_OVERDUE_ARM_MS &&
-    // The user chose to wait for the reset, or cancelled the resume.
+    // The user chose to wait for the reset, or cancelled the resume. Waking the thread is neither.
     (recovery == null ||
-      (!explicitlyRequested(recovery) && (recovery.autoResume || recovery.snooze === true)))
+      (!explicitlyRequested(recovery) &&
+        (explicitlyRequested({ requestId: recovery.requestId })
+          ? recovery.autoResume && !recovery.snooze
+          : recovery.autoResume || recovery.snooze === true)))
   );
 }
 
-/** The thread's limits that still hold. One without a later reset holds until its agent completes a run. */
+/** The thread's limits that still hold. One without a later reset holds for a day. */
 function activeLimits(
   runs: ReadonlyArray<OrchestrationV2Run>,
   turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
@@ -55,15 +58,19 @@ function activeLimits(
   return runs.filter((run) => {
     const failure = latestRootProviderFailure(run, turnItems);
     if (failure?.class !== "usage_limit") return false;
+    const endedMs = DateTime.toEpochMillis(run.completedAt ?? run.requestedAt);
     const resetMs = Date.parse(failure.resetAt ?? "");
-    return resetMs > DateTime.toEpochMillis(run.completedAt ?? run.requestedAt)
-      ? resetMs > nowMs
-      : !runs.some(
-          (later) =>
-            later.providerInstanceId === run.providerInstanceId &&
-            later.status === "completed" &&
-            runRanAfter(later, run),
-        );
+    return (
+      (resetMs > endedMs ? resetMs : endedMs + MAX_OVERDUE_ARM_MS) > nowMs &&
+      // A turn that ran on the same model since shows the limit ended early.
+      !runs.some(
+        (later) =>
+          later.providerInstanceId === run.providerInstanceId &&
+          later.modelSelection.model === run.modelSelection.model &&
+          later.status === "completed" &&
+          runRanAfter(later, run),
+      )
+    );
   });
 }
 
@@ -88,21 +95,29 @@ export function limitSwitchSelection(input: {
   const limits = activeLimits(runs, input.turnItems, nowMs);
   // Once its own limit ends, the thread resumes where it was instead of moving.
   if (!limits.some(({ id }) => id === input.run.id)) return null;
-  for (const saved of [settings.fallbackModelSelection, settings.defaultModelSelection]) {
+  for (const saved of [
+    settings.fallbackModelSelection,
+    // With no default set, go back to the model the thread started on.
+    settings.defaultModelSelection ?? runs[0]?.modelSelection ?? null,
+  ]) {
     const selection = replaceHiddenModel({ settings, providers }, projectId, saved);
     if (
       selection === null ||
+      // The replacement for a hidden model can be another provider's, which nobody chose.
+      selection.instanceId !== saved?.instanceId ||
       !canStartOnSelection({ selection, providers, now: nowMs, settings, projectId })
     )
       continue;
     const provider = providerOf(selection.instanceId);
-    const limited = limits.some(({ providerInstanceId, modelSelection: { model } }) =>
-      providerInstanceId === selection.instanceId
-        ? // Another model of the same account helps only when the limit is known to be one model's.
-          model === selection.model || !exhaustedUsageWindow(provider, nowMs, model)
-        : // Rotating through accounts of one provider risks the user's accounts; see docs/user/faq.md.
-          providerOf(providerInstanceId)?.driver === provider?.driver,
-    );
+    const limited = limits.some(({ providerInstanceId, modelSelection: { model } }) => {
+      // Another model of the same account helps only when the limit is known to be one model's.
+      if (providerInstanceId === selection.instanceId)
+        return model === selection.model || !exhaustedUsageWindow(provider, nowMs, model);
+      // Rotating through accounts of one provider risks the user's accounts; see docs/user/faq.md.
+      // An account removed since could have been any provider's.
+      const driver = providerOf(providerInstanceId)?.driver;
+      return driver === undefined || driver === provider?.driver;
+    });
     if (!limited) return selection;
   }
   return null;

@@ -3,6 +3,7 @@ import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/ba
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -21,7 +22,7 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
-import { limitSwitchCommand } from "./usageLimitSwitch.ts";
+import { limitSwitchCommand, limitSwitchSelection } from "./usageLimitSwitch.ts";
 
 const agent = (id: string, driver: string, model: string) => ({
   driver: ProviderDriverKind.make(driver),
@@ -56,7 +57,7 @@ const readyProvider = ({ driver, selection }: ReturnType<typeof agent>): ServerP
 const limitedThread = Effect.fn("test.limitedThread")(function* (options: {
   readonly starts?: ReturnType<typeof agent>;
   readonly fallback: ReturnType<typeof agent>;
-  readonly default?: ReturnType<typeof agent>;
+  readonly default?: ReturnType<typeof agent> | null;
   readonly enabled?: boolean;
   readonly snooze?: boolean;
 }) {
@@ -108,7 +109,8 @@ const limitedThread = Effect.fn("test.limitedThread")(function* (options: {
                 { driver: entry.driver, ...(entry === options.starts ? { enabled: true } : {}) },
               ]),
             ),
-            defaultModelSelection: (options.default ?? claude).selection,
+            defaultModelSelection:
+              options.default === null ? null : (options.default ?? claude).selection,
             fallbackModelSelection: options.fallback.selection,
           },
         }),
@@ -246,6 +248,85 @@ describe("switching limited threads", () => {
     }),
   );
 
+  it.effect("goes back to the model it started on when no default is set", () =>
+    Effect.gen(function* () {
+      const thread = yield* limitedThread({ fallback: codex, default: null });
+      yield* thread.hitLimit(60);
+      yield* thread.startsTurn(thread.sweep);
+      yield* thread.hitLimit(300);
+      yield* TestClock.adjust("61 minutes");
+      yield* thread.startsTurn(thread.sweep);
+      assert.deepEqual(yield* thread.instances, ["claude", "codex", "claude"]);
+    }),
+  );
+
+  it.effect("picks only what the user chose, and never an account it cannot tell apart", () =>
+    Effect.gen(function* () {
+      const thread = yield* limitedThread({ fallback: codex });
+      yield* thread.hitLimit(60);
+      const { runs, turnItems } = yield* thread.projection;
+      const select = (
+        agents: ReadonlyArray<ReturnType<typeof agent>>,
+        settings: Partial<ServerSettings>,
+      ) =>
+        limitSwitchSelection({
+          run: runs[0]!,
+          runs,
+          turnItems,
+          projectId: ProjectId.make("project:limit-switch"),
+          providers: agents.map((entry) => ({
+            ...readyProvider(entry),
+            models: [
+              { slug: entry.selection.model, name: "Test", isCustom: false, capabilities: null },
+            ],
+          })),
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            providerInstances: {
+              [gemini.selection.instanceId]: { driver: gemini.driver, enabled: true },
+            },
+            ...settings,
+          },
+          nowMs: 0,
+        });
+      const fallbackModelSelection = codex.selection;
+      assert.deepEqual(select([codex, gemini], { fallbackModelSelection }), null);
+      assert.deepEqual(
+        select([claude, codex, gemini], { fallbackModelSelection }),
+        codex.selection,
+      );
+      const hidden = { hiddenModels: [codex.selection.model], modelOrder: [] };
+      assert.isNull(
+        select([claude, codex, gemini], {
+          fallbackModelSelection,
+          providerModelPreferences: { [codex.selection.instanceId]: hidden },
+        }),
+      );
+    }),
+  );
+
+  it.effect("does not try again once the user stops the switch", () =>
+    Effect.gen(function* () {
+      const thread = yield* limitedThread({ fallback: codex });
+      yield* thread.hitLimit(60);
+      const [source] = (yield* thread.projection).runs;
+      yield* thread.orchestrator.dispatch(limitSwitchCommand(source!, codex.selection));
+      yield* thread.orchestrator.dispatch({
+        type: "run.interrupt",
+        commandId: CommandId.make("stop"),
+        threadId: thread.threadId,
+        runId: (yield* thread.projection).runs.at(-1)!.id,
+      });
+      yield* thread.sweep;
+      const { runs, thread: stopped } = yield* thread.projection;
+      assert.deepEqual(
+        runs.map(({ status }) => status),
+        ["failed", "interrupted"],
+      );
+      assert.isNotTrue(stopped.limitRecovery?.autoResume);
+    }),
+  );
+
   it.effect("asks an agent that cannot resume by itself to continue on its other model", () =>
     Effect.gen(function* () {
       const other = agent("antigravity", "antigravity", "claude-test");
@@ -318,9 +399,11 @@ describe("switching limited threads", () => {
   );
 
   it.effect.each([
-    { choice: "to resume at the reset", autoResume: true },
-    { choice: "not to resume", autoResume: false },
-  ])("leaves a thread the user told $choice", ({ autoResume }) =>
+    { choice: "to resume at the reset", recovery: { autoResume: true } },
+    { choice: "not to resume", recovery: { autoResume: false } },
+    { choice: "to snooze until the reset", recovery: { snooze: true } },
+    { choice: "to stop resuming but stay snoozed", recovery: { autoResume: false, snooze: true } },
+  ])("leaves a thread the user told $choice", ({ recovery }) =>
     Effect.gen(function* () {
       const thread = yield* limitedThread({ fallback: codex });
       yield* thread.hitLimit(60);
@@ -330,7 +413,7 @@ describe("switching limited threads", () => {
         type: "thread.metadata.update",
         commandId: CommandId.make("choose"),
         threadId: thread.threadId,
-        limitRecovery: { runId: runs[0]!.id, resetAt: error.failure.resetAt!, autoResume },
+        limitRecovery: { runId: runs[0]!.id, resetAt: error.failure.resetAt!, ...recovery },
       });
       yield* thread.sweep;
       assert.deepEqual(yield* thread.instances, ["claude"]);

@@ -67,16 +67,22 @@ const makeSweep = Effect.gen(function* () {
       const providers = yield* registry.getProviders;
       for (const candidate of stopped) {
         yield* Effect.gen(function* () {
-          const { thread, runs, turnItems } = yield* projections.getThreadRecords(
+          const { thread, runs, turnItems, runtimeRequests } = yield* projections.getThreadRecords(
             candidate.id,
-            ["runs", "turnItems"],
+            ["runs", "turnItems", "runtimeRequests"],
             { turnItemTypes: ["error"] },
           );
           // The thread moved to another computer, whose server sweeps it.
           if (thread.handoff?.state === "departing" || thread.handoff?.state === "departed") return;
           const run = runs.find(({ id }) => id === candidate.latestRunId);
-          if (run === undefined) return;
+          // A continuation that never ran was stopped before it started.
+          if (
+            run === undefined ||
+            runs.some(({ manualContinuationOfRunId }) => manualContinuationOfRunId === run.id)
+          )
+            return;
           waiting.add(thread.id);
+          if (runtimeRequests.some(({ status }) => status === "pending")) return;
           const selection = limitSwitchSelection({
             run,
             projectId: thread.projectId,
