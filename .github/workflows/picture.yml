@@ -7,7 +7,7 @@ on:
       - "picture/**"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   picture:
@@ -25,9 +25,16 @@ jobs:
         run: vp exec e2e run scenarios/limited-thread-continues-on-fallback.e2e.ts
         env:
           E2E_TELEMETRY_DISABLED: "1"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Keep the pictures on a branch of their own
         if: always()
-        with:
-          name: pictures
-          path: scripts/.e2e
-          include-hidden-files: true
+        run: |
+          find scripts/.e2e -type f | head -50
+          out=$(mktemp -d)
+          find scripts/.e2e -name '*.png' -exec cp {} "$out" \;
+          git checkout --quiet --orphan pr-4-pictures
+          git rm -rfq --cached . && git clean -ffdxq
+          cp "$out"/*.png .
+          git add -- *.png
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
+            commit --quiet -m "Pictures for the pull request"
+          git push --force origin pr-4-pictures
