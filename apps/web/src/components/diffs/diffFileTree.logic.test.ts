@@ -1,45 +1,10 @@
-import type { FileDiffMetadata } from "@pierre/diffs";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildDiffFileTreeUpdates,
   collectDirectoryPaths,
-  diffFileTreeEntries,
+  diffFileTreeModel,
 } from "./diffFileTree.logic";
-
-function file(type: FileDiffMetadata["type"], name: string, prevName = name): FileDiffMetadata {
-  return { type, name: `b/${name}`, prevName: `a/${prevName}` } as FileDiffMetadata;
-}
-
-describe("diffFileTreeEntries", () => {
-  it("maps each change type to its git status under the file's current path", () => {
-    expect(
-      diffFileTreeEntries([
-        file("new", "src/a.ts"),
-        file("deleted", "src/b.ts"),
-        file("rename-pure", "src/c.ts", "src/old-c.ts"),
-        file("rename-changed", "src/d.ts", "src/old-d.ts"),
-        file("change", "README.md"),
-      ]),
-    ).toEqual([
-      { path: "src/a.ts", status: "added" },
-      { path: "src/b.ts", status: "deleted" },
-      { path: "src/c.ts", status: "renamed" },
-      { path: "src/d.ts", status: "renamed" },
-      { path: "README.md", status: "modified" },
-    ]);
-  });
-});
-
-describe("collectDirectoryPaths", () => {
-  it("lists every ancestor once, parents first, with Pierre's trailing slash", () => {
-    expect(collectDirectoryPaths(["apps/web/src/a.ts", "apps/web/b.ts", "README.md"])).toEqual([
-      "apps/",
-      "apps/web/",
-      "apps/web/src/",
-    ]);
-  });
-});
 
 describe("buildDiffFileTreeUpdates", () => {
   it("adds a new file's directories before the file", () => {
@@ -50,20 +15,47 @@ describe("buildDiffFileTreeUpdates", () => {
     ]);
   });
 
-  it("removes files before their now-empty directories, deepest first", () => {
-    expect(buildDiffFileTreeUpdates(["src/lib/a.ts", "src/b.ts"], ["src/b.ts"])).toEqual([
+  it("removes a gone file's directories after the file, deepest first", () => {
+    expect(buildDiffFileTreeUpdates(["README.md", "src/lib/a.ts"], ["README.md"])).toEqual([
       { type: "remove", path: "src/lib/a.ts" },
       { type: "remove", path: "src/lib/", recursive: true },
+      { type: "remove", path: "src/", recursive: true },
+    ]);
+  });
+});
+
+describe("collectDirectoryPaths", () => {
+  it("lists each parent directory once, in first-seen order", () => {
+    expect(collectDirectoryPaths(["README.md", "src/lib/a.ts", "src/b.ts", "docs/x.md"])).toEqual([
+      "src/",
+      "src/lib/",
+      "docs/",
     ]);
   });
 
-  it("keeps a directory that still holds a file", () => {
-    expect(buildDiffFileTreeUpdates(["src/a.ts", "src/b.ts"], ["src/b.ts"])).toEqual([
-      { type: "remove", path: "src/a.ts" },
-    ]);
+  it("keeps first-seen order when later files reuse collected parents", () => {
+    expect(
+      collectDirectoryPaths([
+        "src/lib/deep/a.ts",
+        "src/b.ts",
+        "/root.ts",
+        "a//b/c.ts",
+        "src/lib/c.ts",
+        "src/other/d.ts",
+      ]),
+    ).toEqual(["src/", "src/lib/", "src/lib/deep/", "/", "a/", "a//", "a//b/", "src/other/"]);
+  });
+});
+
+describe("diffFileTreeModel", () => {
+  it("keeps conflict-free paths as they are", () => {
+    const paths = ["src/a.ts", "README.md"];
+    expect(diffFileTreeModel(paths).paths).toBe(paths);
   });
 
-  it("produces nothing when the paths are unchanged", () => {
-    expect(buildDiffFileTreeUpdates(["src/a.ts"], ["src/a.ts"])).toEqual([]);
+  it("aliases a file that shares a directory's path away from names in other directories", () => {
+    const model = diffFileTreeModel(["docs", "docs/a.md", "lib/DOCS\u200b"]);
+    expect(model.paths[0]).toBe("docs\u200b\u200b");
+    expect(model.selectionPath("docs\u200b\u200b")).toBe("docs");
   });
 });

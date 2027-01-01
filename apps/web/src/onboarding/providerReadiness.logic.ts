@@ -1,10 +1,7 @@
-import {
-  ClaudeSettings,
-  CodexSettings,
-  type ExecutionEnvironmentPlatformOs,
-  type ServerProvider,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
+import type { ExecutionEnvironmentPlatformOs } from "@t3tools/contracts/environment";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { ClaudeSettings, CodexSettings, type ServerSettings } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -23,7 +20,7 @@ function quoteProviderBinary(
   ) {
     return binaryPath;
   }
-  if (platform === "windows") return `& '${binaryPath.replaceAll("'", "''")}'`;
+  if (platform === "windows") return `& '${binaryPath.replace(/['\u2018-\u201b]/g, "$&$&")}'`;
   if (platform === "darwin" || platform === "linux") {
     if (binaryPath.startsWith("~/") || binaryPath.startsWith("~\\")) {
       return `~/'${binaryPath.slice(2).replaceAll("'", `'"'"'`)}'`;
@@ -36,64 +33,32 @@ function quoteProviderBinary(
 export function getOnboardingProviderState(provider: ServerProvider | undefined) {
   if (provider === undefined) return "checking";
   if (!provider.enabled || provider.status === "disabled") return "disabled";
+  if (isProviderCheckPending(provider)) return "checking";
   if (!provider.installed) return "install";
   if (provider.auth.status === "unauthenticated") return "signIn";
   if (provider.status === "ready") return "ready";
   return "attention";
 }
 
-const PROVIDER_STATE_PRIORITY = {
-  checking: 0,
-  disabled: 1,
-  install: 2,
-  attention: 3,
-  signIn: 4,
-  ready: 5,
-} as const;
-
-/** Select the most usable configured instance for each provider driver. */
-export function selectOnboardingProvidersByDriver(
-  providers: ReadonlyArray<ServerProvider> | null | undefined,
-) {
-  const providersByDriver = new Map<string, ServerProvider>();
-
-  for (const provider of providers ?? []) {
-    const existing = providersByDriver.get(provider.driver);
-    if (
-      existing === undefined ||
-      PROVIDER_STATE_PRIORITY[getOnboardingProviderState(provider)] >
-        PROVIDER_STATE_PRIORITY[getOnboardingProviderState(existing)]
-    ) {
-      providersByDriver.set(provider.driver, provider);
-    }
-  }
-
-  return providersByDriver;
-}
-
-/** Use the selected provider instance's binary when the setup terminal opens its login flow. */
+/** The terminal sign-in command for Claude Code and Codex; other agents have none. */
 export function resolveOnboardingProviderLoginCommand(
   provider: ServerProvider,
   settings: ServerSettings,
   platform: ExecutionEnvironmentPlatformOs,
-): string {
+): string | null {
   const instance = settings.providerInstances[provider.instanceId];
 
   if (provider.driver === "claudeAgent") {
-    const config = decodeClaudeSettings(
-      instance ? (instance.config ?? {}) : settings.providers.claudeAgent,
-    );
+    const config = decodeClaudeSettings(instance?.config ?? {});
     const binaryPath = Option.isSome(config) ? config.value.binaryPath : "claude";
     return `${quoteProviderBinary(binaryPath, "claude", platform)} auth login`;
   }
 
   if (provider.driver === "codex") {
-    const config = decodeCodexSettings(
-      instance ? (instance.config ?? {}) : settings.providers.codex,
-    );
+    const config = decodeCodexSettings(instance?.config ?? {});
     const binaryPath = Option.isSome(config) ? config.value.binaryPath : "codex";
     return `${quoteProviderBinary(binaryPath, "codex", platform)} login`;
   }
 
-  return provider.driver;
+  return null;
 }

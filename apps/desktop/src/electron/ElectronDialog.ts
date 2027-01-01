@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema";
 
 import * as Electron from "electron";
 
-export class ElectronDialogPickFolderError extends Schema.TaggedErrorClass<ElectronDialogPickFolderError>()(
+export class ElectronDialogPickFolderError extends Schema.TaggedError<ElectronDialogPickFolderError>()(
   "ElectronDialogPickFolderError",
   {
     ownerWindowId: Schema.NullOr(Schema.Number),
@@ -21,7 +21,7 @@ export class ElectronDialogPickFolderError extends Schema.TaggedErrorClass<Elect
   }
 }
 
-export class ElectronDialogPickFilesError extends Schema.TaggedErrorClass<ElectronDialogPickFilesError>()(
+export class ElectronDialogPickFilesError extends Schema.TaggedError<ElectronDialogPickFilesError>()(
   "ElectronDialogPickFilesError",
   {
     ownerWindowId: Schema.NullOr(Schema.Number),
@@ -36,7 +36,7 @@ export class ElectronDialogPickFilesError extends Schema.TaggedErrorClass<Electr
   }
 }
 
-export class ElectronDialogShowMessageBoxError extends Schema.TaggedErrorClass<ElectronDialogShowMessageBoxError>()(
+export class ElectronDialogShowMessageBoxError extends Schema.TaggedError<ElectronDialogShowMessageBoxError>()(
   "ElectronDialogShowMessageBoxError",
   {
     type: Schema.NullOr(Schema.Literals(["none", "info", "error", "question", "warning"])),
@@ -53,7 +53,7 @@ export class ElectronDialogShowMessageBoxError extends Schema.TaggedErrorClass<E
   }
 }
 
-export class ElectronDialogShowErrorBoxError extends Schema.TaggedErrorClass<ElectronDialogShowErrorBoxError>()(
+export class ElectronDialogShowErrorBoxError extends Schema.TaggedError<ElectronDialogShowErrorBoxError>()(
   "ElectronDialogShowErrorBoxError",
   {
     titleLength: Schema.Number,
@@ -65,14 +65,6 @@ export class ElectronDialogShowErrorBoxError extends Schema.TaggedErrorClass<Ele
     return `Failed to show the Electron error box with a ${this.titleLength}-character title and ${this.contentLength}-character content.`;
   }
 }
-
-export const ElectronDialogError = Schema.Union([
-  ElectronDialogPickFolderError,
-  ElectronDialogPickFilesError,
-  ElectronDialogShowMessageBoxError,
-  ElectronDialogShowErrorBoxError,
-]);
-export type ElectronDialogError = typeof ElectronDialogError.Type;
 
 export interface ElectronDialogPickFolderInput {
   readonly owner: Option.Option<Electron.BrowserWindow>;
@@ -95,13 +87,31 @@ export class ElectronDialog extends Context.Service<
     readonly pickFiles: (
       input: ElectronDialogPickFilesInput,
     ) => Effect.Effect<readonly string[], ElectronDialogPickFilesError>;
+    /** Pass `owner` to attach the box to that window so it cannot fall behind it. */
     readonly showMessageBox: (
       options: Electron.MessageBoxOptions,
+      owner?: Electron.BrowserWindow,
     ) => Effect.Effect<Electron.MessageBoxReturnValue, ElectronDialogShowMessageBoxError>;
+    /** Blocks the main process until answered; only for an answer an Electron event needs before it returns. */
+    readonly showMessageBoxSync: (
+      options: Electron.MessageBoxSyncOptions,
+      owner?: Electron.BrowserWindow,
+    ) => Effect.Effect<number, ElectronDialogShowMessageBoxError>;
     readonly showErrorBox: (title: string, content: string) => Effect.Effect<void>;
   }
 >()("@t3tools/desktop/electron/ElectronDialog") {}
 
+const showMessageBoxError = (options: Electron.MessageBoxSyncOptions, cause: unknown) =>
+  new ElectronDialogShowMessageBoxError({
+    type: options.type ?? null,
+    titleLength: options.title?.length ?? null,
+    messageLength: options.message.length,
+    detailLength: options.detail?.length ?? null,
+    buttonCount: options.buttons?.length ?? 0,
+    cause,
+  });
+
+/** @public */
 export const make = ElectronDialog.of({
   pickFolder: Effect.fn("desktop.electron.dialog.pickFolder")(function* (input) {
     const ownerWindowId = Option.match(input.owner, {
@@ -163,21 +173,26 @@ export const make = ElectronDialog.of({
     });
     return result.canceled ? [] : result.filePaths;
   }),
-  showMessageBox: (options) =>
-    Effect.tryPromise({
-      try: () => Electron.dialog.showMessageBox(options),
-      catch: (cause) =>
-        new ElectronDialogShowMessageBoxError({
-          type: options.type ?? null,
-          titleLength: options.title?.length ?? null,
-          messageLength: options.message.length,
-          detailLength: options.detail?.length ?? null,
-          buttonCount: options.buttons?.length ?? 0,
-          cause,
-        }),
-    }),
-  showErrorBox: (title, content) =>
-    Effect.try({
+  showMessageBox: Effect.fn("ElectronDialog.showMessageBox")(function (options, owner) {
+    return Effect.tryPromise({
+      try: () =>
+        owner === undefined
+          ? Electron.dialog.showMessageBox(options)
+          : Electron.dialog.showMessageBox(owner, options),
+      catch: (cause) => showMessageBoxError(options, cause),
+    });
+  }),
+  showMessageBoxSync: Effect.fn("ElectronDialog.showMessageBoxSync")(function (options, owner) {
+    return Effect.try({
+      try: () =>
+        owner === undefined
+          ? Electron.dialog.showMessageBoxSync(options)
+          : Electron.dialog.showMessageBoxSync(owner, options),
+      catch: (cause) => showMessageBoxError(options, cause),
+    });
+  }),
+  showErrorBox: Effect.fn("ElectronDialog.showErrorBox")(function (title, content) {
+    return Effect.try({
       try: () => Electron.dialog.showErrorBox(title, content),
       catch: (cause) =>
         new ElectronDialogShowErrorBoxError({
@@ -185,7 +200,8 @@ export const make = ElectronDialog.of({
           contentLength: content.length,
           cause,
         }),
-    }).pipe(Effect.orDie),
+    }).pipe(Effect.orDie);
+  }),
 });
 
 export const layer = Layer.succeed(ElectronDialog, make);
