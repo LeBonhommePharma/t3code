@@ -84,7 +84,9 @@ const audioCppPins = (source) => ({
 
 function audioCppProblem() {
   const pins = audioCppPins(readFileSync(AUDIO_CPP_PINS, "utf8"));
-  const before = audioCppPins(run("git", ["show", `HEAD^1:${AUDIO_CPP_PINS}`]));
+  // A base without the file has no pins, so every pin is new and gets verified.
+  const pinned = run("git", ["ls-tree", "--name-only", "HEAD^1", "--", AUDIO_CPP_PINS]) !== "";
+  const before = pinned ? audioCppPins(run("git", ["show", `HEAD^1:${AUDIO_CPP_PINS}`])) : null;
   if (JSON.stringify(pins) === JSON.stringify(before)) return null;
   const { repo } = AUDIO_CPP;
   const release = JSON.parse(run("gh", ["api", `repos/${repo}/releases/tags/${pins.version}`]));

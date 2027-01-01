@@ -186,6 +186,8 @@ jobs:
           pid_android=$!
           wait "$pid_ios"
           wait "$pid_android"
+          # The setup action's cleanup is read from the checkout, and an old base may not have it.
+          git checkout --quiet "$GITHUB_SHA"
 
       - id: compare
         name: Compare fingerprints
