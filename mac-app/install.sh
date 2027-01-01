@@ -8,7 +8,7 @@ set -euo pipefail
 
 REPO="LeBonhommePharma/t3code"
 RUN_ID="${T3LP_RUN_ID:-@RUN_ID@}"
-ARTIFACT="desktop-mac-arm64"
+ARTIFACT="${T3LP_ARTIFACT:-t3code-lp-mac}"
 ZIP_NAME="${T3LP_ZIP_NAME:-@ZIP_NAME@}"
 ZIP_SHA256="${T3LP_ZIP_SHA256:-@ZIP_SHA256@}"
 APP_NAME="T3 Code (LP unofficial).app"
@@ -164,6 +164,7 @@ install_app() {
     [[ -n "$old" ]] && mv "$old/$APP_NAME" "$APPS/"
     stop "the app could not be put in Applications. Your data and your apps are as they were."
   fi
+  say 'The first time it opens, macOS asks about "t3code Safe Storage": type your Mac password and choose Always Allow.'
   say "DONE: ${APP_NAME%.app} is in Applications, and your data is copied to $copy."
 }
 
