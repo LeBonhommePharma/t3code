@@ -1,0 +1,33 @@
+# Temporary: takes the pull request's pictures on this branch only. Deleted with the branch.
+name: Picture
+
+on:
+  push:
+    branches:
+      - "picture/**"
+
+permissions:
+  contents: read
+
+jobs:
+  picture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: ./.github/actions/setup-ci-deps
+      - name: Install Chromium
+        run: |
+          cli=$(node -p "require('node:path').join(require('node:path').dirname(require.resolve('playwright-core/package.json', { paths: [require('node:fs').realpathSync('scripts/node_modules/@e2e-dev/web')] })), 'cli.js')")
+          node "$cli" install --with-deps chromium
+      - name: Run the scenario
+        working-directory: scripts
+        run: vp exec e2e run scenarios/limited-thread-continues-on-fallback.e2e.ts
+        env:
+          E2E_TELEMETRY_DISABLED: "1"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pictures
+          path: scripts/.e2e
+          include-hidden-files: true
