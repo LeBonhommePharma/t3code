@@ -61,8 +61,19 @@ knows_old && echo "RESULT  .app.kept: macOS still goes to it" || echo "RESULT  .
 starts "$kept/T3 Code (Beta).app.kept" && echo "RESULT  .app.kept: starts when opened" || echo "RESULT  .app.kept: does not start"
 
 mv "$kept/T3 Code (Beta).app.kept" "$kept/T3 Code (Beta).app"
-ditto -c -k --sequesterRsrc --keepParent "$kept/T3 Code (Beta).app" "$kept/T3 Code (Beta).app.zip"
+# A Finder tag and comment, which the Finder's own zip carries along.
+xattr -wx com.apple.FinderInfo "0000000000000000000C00000000000000000000000000000000000000000000" "$kept/T3 Code (Beta).app"
+xattr -w com.apple.metadata:kMDItemFinderComment "old one" "$kept/T3 Code (Beta).app"
+# The Finder's Compress is Archive Utility; opening a folder with it makes the same zip.
+open -a "Archive Utility" "$kept/T3 Code (Beta).app"
+for _ in $(seq 1 60); do ls "$kept"/*.zip >/dev/null 2>&1 && ! pgrep -x "Archive Utility" >/dev/null && break; sleep 1; done
+sleep 3
 ls -l "$kept"
+if ! ls "$kept"/*.zip >/dev/null 2>&1; then
+  echo "RESULT  Archive Utility made no zip here; using the command Apple's manual gives as the same"
+  ditto -c -k --sequesterRsrc --keepParent "$kept/T3 Code (Beta).app" "$kept/T3 Code (Beta).app.zip"
+fi
+unzip -l "$kept"/*.zip | grep -c __MACOSX | sed 's/^/__MACOSX entries in the zip: /'
 mkdir -p "$HOME/.Trash"
 mv "$kept/T3 Code (Beta).app" "$HOME/.Trash/"
 who "the old one as a zip, and its app in the Trash"
@@ -74,7 +85,7 @@ knows_old && bad "macOS still knows the old one" || ok "macOS knows only this bu
 
 echo; echo "=== Undo, with the old one kept as a zip"
 bash "$here/install.sh" --undo
-[[ -d "$official" ]] && codesign --verify --deep --strict "$official" && ok "the old one is back in Applications, whole" || bad "the old one is back"
+[[ -d "$official" ]] && codesign --verify --deep "$official" && ok "the old one is back in Applications, whole" || bad "the old one is back"
 spctl -a -vv "$official" 2>&1 | head -3
 [[ ! -e "$lp" ]] && ok "this build is out of Applications" || bad "this build is out of Applications"
 ls -A "$kept"
@@ -83,6 +94,17 @@ for _ in $(seq 1 40); do lsof -t "$HOME/.t3/userdata/statev2.sqlite" >/dev/null 
 lsof -t "$HOME/.t3/userdata/statev2.sqlite" >/dev/null 2>&1 && ok "the old one opens on the data that came back" || bad "the old one opens"
 pkill -f "T3 Code \(Beta\)"
 sleep 4
+
+echo; echo "=== The same undo, with the zip under the Finder's other name"
+bash "$here/install.sh" >/dev/null || bad "a second install"
+for zip in "$kept"/*.zip; do
+  case "$zip" in *.app.zip) other="$kept/T3 Code (Beta).zip" ;; *) other="$kept/T3 Code (Beta).app.zip" ;; esac
+  mv "$zip" "$other"
+done
+ls -A "$kept"
+mv "$official" "$RUNNER_TEMP/first-undo.app"
+bash "$here/install.sh" --undo
+[[ -d "$official" ]] && codesign --verify --deep "$official" && ok "the old one is back under the other name too" || bad "the other name"
 
 echo; echo "=== Undo once more"
 bash "$here/install.sh" --undo && bad "a second undo should stop" || ok "a second undo stops"

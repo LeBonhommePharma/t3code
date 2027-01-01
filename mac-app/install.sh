@@ -111,7 +111,8 @@ put_official_back() {
       [[ -d "$app" ]] || continue
       name="${app##*/}"
       [[ -d "$APPS/$name" ]] && continue
-      if ! codesign --verify --deep --strict "$app" 2>/dev/null || ! ditto "$app" "$APPS/$name"; then
+      # Not --strict: that refuses a whole app for a Finder tag or comment, which a zip carries along.
+      if ! codesign --verify --deep "$app" 2>/dev/null || ! ditto "$app" "$APPS/$name"; then
         rm -rf "$look"
         return 1
       fi
@@ -141,6 +142,7 @@ undo() {
   [[ -d "$APPS/$APP_NAME" ]] && mv "$APPS/$APP_NAME" "$aside/"
   mv "$ORIGINAL" "$KEEP/before-lp-build-$STAMP"
   put_official_back || stop "your data is back as it was, but the official app could not be put back. It is in $OFFICIAL_KEPT."
+  ls -d "$APPS"/T3\ Code*.app >/dev/null 2>&1 || say "No other T3 Code is in Applications, and there is no zip of one in $OFFICIAL_KEPT."
   say "UNDONE: T3 Code is as it was before the first install. What changed since is kept in $aside."
 }
 
