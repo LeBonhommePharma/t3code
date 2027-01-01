@@ -70,7 +70,7 @@ matches() { [[ "$(shasum -a 256 "$1" 2>/dev/null | cut -d' ' -f1)" == "$ZIP_SHA2
 # GitHub's own tool when it is here and signed in, otherwise the copy a browser downloaded.
 get_zip() {
   local work="$1" outer zip
-  if command -v gh >/dev/null 2>&1 && gh run download "$RUN_ID" -R "$REPO" -n "$ARTIFACT" -D "$work/download" >/dev/null 2>&1; then
+  if command -v gh >/dev/null 2>&1 && gh run download "$RUN_ID" -R "$REPO" -n "$ARTIFACT" -D "$work/download" </dev/null >/dev/null 2>&1; then
     zip="$(find_zip "$work/download" || true)"
     if [[ -n "$zip" ]] && matches "$zip"; then
       printf '%s' "$zip"

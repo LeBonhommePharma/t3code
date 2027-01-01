@@ -12,8 +12,13 @@ permissions:
 
 jobs:
   check:
-    name: Open it and install it
-    runs-on: macos-26
+    name: Open it and install it (${{ matrix.runner }})
+    # xcode-27 is GitHub's macOS 27, the version on the Mac this app is for.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [xcode-27, macos-26]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -28,6 +33,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          sw_vers
           source mac-app/build.env
           gh run download "$BUILD_RUN_ID" -R "$GITHUB_REPOSITORY" -n desktop-mac-arm64 -D "$RUNNER_TEMP/built"
           (cd "$RUNNER_TEMP/built" && ls -l && shasum -a 256 *)
