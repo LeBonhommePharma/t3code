@@ -164,6 +164,9 @@ install_app() {
     [[ -n "$old" ]] && mv "$old/$APP_NAME" "$APPS/"
     stop "the app could not be put in Applications. Your data and your apps are as they were."
   fi
+  if xattr -p com.apple.quarantine "$APPS/$APP_NAME" >/dev/null 2>&1; then
+    say "A browser downloaded it, so macOS refuses it once: after that first try, System Settings > Privacy & Security has an Open Anyway button for it."
+  fi
   say 'The first time it opens, macOS asks about "t3code Safe Storage": type your Mac password and choose Always Allow.'
   say "DONE: ${APP_NAME%.app} is in Applications, and your data is copied to $copy."
 }

@@ -130,24 +130,39 @@ run_install 0 "UNDONE: T3 Code is as it was" "undo" --undo
 open_app --executable "$(exe "$official")" --name 6-stable-after-undo --expect-switch false && ok "the stable app opens after the undo" || bad "the stable app opens after the undo"
 run_install 1 "there is no copy to put back" "undo twice says so" --undo
 
-title "Install again after the undo"
-run_install 0 "DONE: T3 Code (LP unofficial) is in Applications" "install after undo"
-
-title "Opened from Applications, as a double click does"
-open "$lp"
-for _ in $(seq 1 30); do [[ -n "$(lsof -t "$data/statev2.sqlite" 2>/dev/null)" ]] && break; sleep 1; done
-sleep 6
-screencapture -x "$out/7-double-click-screen.png"
-pgrep -f "/T3 Code \\(LP unofficial\\)\\.app/Contents/MacOS/" >/dev/null && ok "it stays open" || bad "it stays open"
-run_install 1 "STOPPED: T3 Code is still open" "stops while LP's build is open"
-pkill -TERM -f "/T3 Code \\(LP unofficial\\)\\.app/Contents/MacOS/" || true
-for _ in $(seq 1 20); do [[ -z "$(lsof -t "$data/statev2.sqlite" 2>/dev/null)" ]] && break; sleep 1; done
+app_runs() { pgrep -f "/T3 Code \\(LP unofficial\\)\\.app/Contents/MacOS/" >/dev/null; }
+quit_lp() {
+  pkill -TERM -f "/T3 Code \\(LP unofficial\\)\\.app/Contents/MacOS/" || true
+  for _ in $(seq 1 15); do app_runs || break; sleep 1; done
+}
+double_click() { # picture name
+  limit 30 open "$lp"
+  echo "      open answered $?"
+  for _ in $(seq 1 15); do [[ -n "$(limit 10 lsof -t "$data/statev2.sqlite" 2>/dev/null)" ]] && break; sleep 1; done
+  sleep 5
+  limit 15 screencapture -x "$out/$1-screen.png"
+}
 
 title "From a browser's download, marked as one"
+run_install 0 "DONE: T3 Code (LP unofficial) is in Applications" "install from a browser's download"
 xattr -lr "$lp" 2>/dev/null | grep -c com.apple.quarantine | sed 's/^/files marked as downloaded: /'
+double_click 7-browser-double-click
+app_runs && echo "      it runs" || echo "      macOS holds it back"
+quit_lp
+limit 10 osascript -e 'tell application "System Events" to tell process "CoreServicesUIAgent" to click button 1 of window 1' 2>&1 | head -2
+mkdir -p "$RUNNER_TEMP/away" && mv "$HOME/Downloads/t3code-lp-mac.zip" "$RUNNER_TEMP/away/"
+
+title "Fetched by GitHub's tool, then a double click"
+install=("${kept[@]}")
+run_install 0 "DONE: T3 Code (LP unofficial) is in Applications" "install through GitHub's tool again"
+xattr -lr "$lp" 2>/dev/null | grep -c com.apple.quarantine | sed 's/^/files marked as downloaded: /'
+double_click 8-double-click
+app_runs && ok "a double click opens it and it stays open" || bad "a double click opens it and it stays open"
+run_install 1 "STOPPED: T3 Code is still open" "stops while LP's build is open"
+quit_lp
+install=(env PATH=/usr/bin:/bin:/usr/sbin:/sbin "${kept[@]}")
 
 title "Without GitHub's tool: nothing downloaded, or a cut download"
-mkdir -p "$RUNNER_TEMP/away" && mv "$HOME/Downloads/t3code-lp-mac.zip" "$RUNNER_TEMP/away/"
 run_install 1 "STOPPED: the app isn't here yet" "says where to get it"
 head -c 3000000 "$RUNNER_TEMP"/built/*.zip > "$HOME/Downloads/$ZIP_NAME"
 run_install 1 "STOPPED: the app isn't here yet" "a cut download is refused"
