@@ -31,6 +31,15 @@ run_install() { # expected exit, expected words, label, args...
 }
 open_app() { node "$(dirname "$0")/open-app.ts" --out "$out" "$@"; }
 
+# A keychain with a known password stands in for the login one, whose password is not ours to know.
+keychain="$RUNNER_TEMP/lp-check.keychain-db"
+security create-keychain -p lp-check "$keychain"
+security set-keychain-settings "$keychain"
+security unlock-keychain -p lp-check "$keychain"
+security list-keychains -d user -s "$keychain"
+security default-keychain -d user -s "$keychain"
+limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+
 title "The stable app first, on its own data, as on LP's Mac"
 mkdir -p "$data"
 cp scripts/fixtures/desktop-launch/statev2.sqlite "$data/statev2.sqlite"
@@ -61,8 +70,46 @@ run_install 0 "DONE: T3 Code (LP unofficial) is in Applications" "first install"
 xattr -lr "$lp" 2>/dev/null | grep -c com.apple.quarantine | sed 's/^/files marked as downloaded: /'
 spctl -a -vv "$lp" 2>&1 | head -3 | sed 's/^/      Gatekeeper: /'
 
-title "LP's build on the same data"
-open_app --executable "$(exe "$lp")" --name 3-lp --expect-switch true --switch on && ok "LP's build opens on the same data, with the switch" || bad "LP's build opens on the same data, with the switch"
+# The rest installs from the file a browser would leave, so each round doesn't fetch 500 MB again.
+kept=("${install[@]}")
+mkdir -p "$HOME/Downloads"
+(cd "$RUNNER_TEMP/built" && zip -q -0 "$HOME/Downloads/desktop-mac-arm64.zip" ./*.zip)
+xattr -w com.apple.quarantine "0083;$(printf '%x' "$(date +%s)");Safari;" "$HOME/Downloads/desktop-mac-arm64.zip"
+install=(env PATH=/usr/bin:/bin:/usr/sbin:/sbin "${kept[@]}")
+
+title "LP's build on the same data: macOS asks once about T3 Code's own key"
+open_app --executable "$(exe "$lp")" --name 3-lp --expect-switch true --switch on > "$RUNNER_TEMP/first.txt" 2>&1 &
+opener=$!
+sleep 14
+screencapture -x "$out/3-lp-question-screen.png"
+limit 20 osascript <<'SCRIPT' 2>&1 | head -5 | cut -c1-1500 | sed 's/^/      question: /'
+tell application "System Events" to tell process "SecurityAgent"
+  set words to value of every static text of window 1
+  set names to name of every button of window 1
+  return (words & {"| buttons:"} & names) as text
+end tell
+SCRIPT
+limit 20 osascript <<'SCRIPT' 2>&1 | head -5 | sed 's/^/      answer: /'
+tell application "System Events" to tell process "SecurityAgent"
+  set value of text field 1 of window 1 to "lp-check"
+  delay 1
+  click button "Always Allow" of window 1
+end tell
+SCRIPT
+if wait "$opener"; then
+  cat "$RUNNER_TEMP/first.txt"
+  ok "LP's build opens on the same data, with the switch, once allowed"
+else
+  cat "$RUNNER_TEMP/first.txt"
+  bad "allowed by hand on the question"
+  echo "Falling back to a key both apps may read, which is what Always Allow leaves behind."
+  security delete-generic-password -s "t3code Safe Storage" "$keychain" >/dev/null
+  security add-generic-password -A -a "t3code Key" -s "t3code Safe Storage" -w "$(openssl rand -base64 16)" "$keychain"
+  cdhash="$(codesign -dvvv "$lp" 2>&1 | sed -n 's/^CDHash=//p')"
+  security set-generic-password-partition-list -S "teamid:ARK85ZXQ4Z,cdhash:$cdhash,unsigned:,apple-tool:" \
+    -s "t3code Safe Storage" -k lp-check "$keychain" >/dev/null
+  open_app --executable "$(exe "$lp")" --name 3-lp-allowed --expect-switch true --switch on && ok "LP's build opens on the same data, with the switch" || bad "LP's build opens on the same data, with the switch"
+fi
 echo "data is at step $(head_of "$data")"
 grep -o '"switchLimitedThreads":[a-z ]*' "$data/settings.json" | head -1 | grep -q true && ok "the setting is saved" || { bad "the setting is saved"; head -c 600 "$data/settings.json"; }
 security dump-keychain 2>/dev/null | grep -E '"(svce|acct)"<blob>=.*(T3|t3)' | sort -u
@@ -96,19 +143,15 @@ run_install 1 "STOPPED: T3 Code is still open" "stops while LP's build is open"
 pkill -TERM -f "/T3 Code \\(LP unofficial\\)\\.app/Contents/MacOS/" || true
 for _ in $(seq 1 20); do [[ -z "$(lsof -t "$data/statev2.sqlite" 2>/dev/null)" ]] && break; sleep 1; done
 
-title "Without GitHub's tool: nothing downloaded, then a browser's download"
-kept=("${install[@]}")
-install=(env PATH=/usr/bin:/bin:/usr/sbin:/sbin "${kept[@]}")
-mkdir -p "$HOME/Downloads"
-run_install 1 "STOPPED: the app isn't here yet" "says where to get it"
-(cd "$RUNNER_TEMP/built" && zip -q -0 "$HOME/Downloads/desktop-mac-arm64.zip" ./*.zip)
-xattr -w com.apple.quarantine "0083;$(printf '%x' "$(date +%s)");Safari;" "$HOME/Downloads/desktop-mac-arm64.zip"
-run_install 0 "DONE: T3 Code (LP unofficial) is in Applications" "install from a browser's download"
+title "From a browser's download, marked as one"
 xattr -lr "$lp" 2>/dev/null | grep -c com.apple.quarantine | sed 's/^/files marked as downloaded: /'
-head -c 3000000 "$RUNNER_TEMP"/built/*.zip > "$RUNNER_TEMP/cut.zip"
+
+title "Without GitHub's tool: nothing downloaded, or a cut download"
 mkdir -p "$RUNNER_TEMP/away" && mv "$HOME/Downloads/desktop-mac-arm64.zip" "$RUNNER_TEMP/away/"
-cp "$RUNNER_TEMP/cut.zip" "$HOME/Downloads/$T3LP_ZIP_NAME"
+run_install 1 "STOPPED: the app isn't here yet" "says where to get it"
+head -c 3000000 "$RUNNER_TEMP"/built/*.zip > "$HOME/Downloads/$T3LP_ZIP_NAME"
 run_install 1 "STOPPED: the app isn't here yet" "a cut download is refused"
+mv "$HOME/Downloads/$T3LP_ZIP_NAME" "$RUNNER_TEMP/away/"
 
 echo
 ls -1 "$HOME/t3code-lp"

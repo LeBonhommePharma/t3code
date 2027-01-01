@@ -22,7 +22,7 @@ const { executable, name } = values;
 if (!executable || !name) throw new Error("--executable and --name are required");
 const THREAD = "Release launch check";
 const MESSAGE = "The release opens and shows this thread.";
-const LIMIT = 45_000;
+const LIMIT = 40_000;
 NodeFS.mkdirSync(values.out, { recursive: true });
 const shot = (suffix: string) => NodePath.join(values.out, `${name}${suffix}.png`);
 const screen = (suffix: string) =>
@@ -50,7 +50,12 @@ let browser: Browser | undefined;
 let page: Page | undefined;
 let step = "starting";
 const visibleText = async () =>
-  ((await page?.evaluate(() => document.body.innerText).catch(() => "")) ?? "")
+  (
+    (await Promise.race([
+      page?.evaluate(() => document.body.innerText).catch(() => ""),
+      NodeTimersPromises.setTimeout(4_000, "(no answer: the app is waiting on something)"),
+    ])) ?? ""
+  )
     .replace(/\s+/g, " ")
     .slice(0, 900);
 try {
@@ -121,6 +126,9 @@ try {
     await Promise.race([exited, NodeTimersPromises.setTimeout(12_000, undefined, { ref: false })]);
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
   }
-  await browser?.close().catch(() => undefined);
+  await Promise.race([
+    browser?.close().catch(() => undefined),
+    NodeTimersPromises.setTimeout(3_000, undefined, { ref: false }),
+  ]);
 }
 process.exit();
