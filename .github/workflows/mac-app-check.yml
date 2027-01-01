@@ -67,7 +67,7 @@ jobs:
           set -euo pipefail
           # The line its owner is given, word for word.
           line() {
-            curl -fsSL https://raw.githubusercontent.com/LeBonhommePharma/t3code/dcdfa576f994588ac49ae6e75ea58cfde1265336/mac-app/install.sh | bash -s -- "$@"
+            curl -fsSL https://raw.githubusercontent.com/LeBonhommePharma/t3code/0f1e0340a170694844dae4961b461a2228701753/mac-app/install.sh | bash -s -- "$@"
           }
           export -f line
           source mac-app/handover.env
