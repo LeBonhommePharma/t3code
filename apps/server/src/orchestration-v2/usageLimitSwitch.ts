@@ -23,11 +23,16 @@ export function maySwitchLimitedThread(
 ): boolean {
   const recovery =
     thread.limitRecovery?.runId === thread.latestRunId ? thread.limitRecovery : undefined;
+  const snoozedUntilMs =
+    thread.snoozedUntil == null ? null : DateTime.toEpochMillis(thread.snoozedUntil);
   return (
     thread.latestRunId !== null &&
     thread.archivedAt === null &&
     thread.settledOverride !== "settled" &&
-    (thread.snoozedUntil == null || DateTime.toEpochMillis(thread.snoozedUntil) <= nowMs) &&
+    // "Snooze until limits reset" only hides the wait; another model can end it sooner.
+    (snoozedUntilMs === null ||
+      snoozedUntilMs <= nowMs ||
+      (recovery?.snooze === true && snoozedUntilMs === Date.parse(recovery.resetAt))) &&
     // A parent agent or workflow hears about the limit and picks what runs next.
     !thread.lineage.workflowStep &&
     thread.lineage.relationshipToParent !== "subagent" &&

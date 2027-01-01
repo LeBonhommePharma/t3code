@@ -49,6 +49,7 @@ const readyProvider = ({ driver, selection }: ReturnType<typeof agent>): ServerP
 const limitedThread = Effect.fn("test.limitedThread")(function* (options: {
   readonly fallback: ReturnType<typeof agent>;
   readonly enabled?: boolean;
+  readonly snooze?: boolean;
 }) {
   const threadId = ThreadId.make("thread:limit-switch");
   const cwd = yield* checkpointWorkspace("limit-switch");
@@ -90,6 +91,7 @@ const limitedThread = Effect.fn("test.limitedThread")(function* (options: {
           ).pipe(Layer.provide(ProviderRegistry.layerEmpty)),
           settings: {
             switchLimitedThreads: options.enabled ?? true,
+            snoozeLimitedThreads: options.snooze ?? false,
             providerInstances: Object.fromEntries(
               agents.map(({ driver, selection }) => [selection.instanceId, { driver }]),
             ),
@@ -210,6 +212,23 @@ describe("switching limited threads", () => {
       yield* thread.startsTurn(thread.sweep);
       assert.deepEqual(yield* thread.instances, ["claude", "codex", "claude"]);
       assert.deepEqual((yield* thread.projection).thread.modelSelection, claude.selection);
+    }),
+  );
+
+  it.effect("wakes a thread snoozed until its own reset when the other agent resets first", () =>
+    Effect.gen(function* () {
+      const thread = yield* limitedThread({ fallback: codex, snooze: true });
+      yield* thread.hitLimit(60);
+      yield* thread.startsTurn(thread.sweep);
+      yield* thread.hitLimit(300);
+      yield* thread.sweep;
+      assert.isNotNull((yield* thread.projection).thread.snoozedUntil);
+
+      yield* TestClock.adjust("61 minutes");
+      yield* thread.startsTurn(thread.sweep);
+      const { runs, thread: continued } = yield* thread.projection;
+      assert.strictEqual(runs.at(-1)!.providerInstanceId, "claude");
+      assert.isNull(continued.snoozedUntil);
     }),
   );
 

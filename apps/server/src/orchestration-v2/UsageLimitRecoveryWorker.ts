@@ -70,6 +70,8 @@ const makeSweep = Effect.gen(function* () {
             ["runs", "turnItems"],
             { turnItemTypes: ["error"] },
           );
+          // The thread moved to another computer, whose server sweeps it.
+          if (thread.handoff?.state === "departing" || thread.handoff?.state === "departed") return;
           const run = runs.find(({ id }) => id === candidate.latestRunId);
           const selection = limitSwitchSelection({
             projectId: thread.projectId,
