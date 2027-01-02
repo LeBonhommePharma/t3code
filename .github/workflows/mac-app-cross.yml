@@ -94,7 +94,7 @@ jobs:
       clerk_cli_oauth_client_id: ${{ needs.bundle.outputs.clerk_cli_oauth_client_id }}
       relay_url: ${{ needs.bundle.outputs.relay_url }}
       label: macOS arm64 (this fork)
-      runner: macos-15-intel
+      runner: macos-26-intel
       platform: mac
       target: dmg
       arch: arm64
