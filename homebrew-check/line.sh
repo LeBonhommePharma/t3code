@@ -75,10 +75,17 @@ only_mine() {
   [[ ! -d "$caskroom/t3-code" && ! -d "$caskroom/t3-code@nightly" ]] && ok "$label: no record of the official app" || bad "$label: no record of the official app"
 }
 lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-by_identity() { limit 15 osascript -e 'POSIX path of (path to application id "com.t3tools.t3code")' 2>&1; }
+# Asks without opening it, which AppleScript's own "path to application" does.
+by_identity() {
+  limit 15 osascript -l JavaScript -e 'ObjC.import("AppKit"); const url = $.NSWorkspace.sharedWorkspace.URLForApplicationWithBundleIdentifier("com.t3tools.t3code"); url.isNil() ? "none" : ObjC.unwrap(url.path)' 2>&1
+}
 openable_in_keep() { find "$keep" -type d -name '*.app' -prune 2>/dev/null; }
 answer_keychain() {
-  sleep 14
+  for _ in $(seq 1 20); do
+    sleep 2
+    [[ "$(limit 10 osascript -e 'tell application "System Events" to count windows of process "SecurityAgent"' 2>/dev/null)" == [1-9]* ]] && break
+  done
+  sleep 1
   screencapture -x "$out/$1-question.png"
   limit 20 osascript <<'SCRIPT' 2>&1 | head -3 | sed 's/^/      answer: /'
 tell application "System Events" to tell process "SecurityAgent"
@@ -189,9 +196,13 @@ echo "      open answered $?"
 for _ in $(seq 1 25); do [[ -n "$(limit 10 lsof -t "$data/statev2.sqlite" 2>/dev/null)" ]] && break; sleep 1; done
 sleep 4
 screencapture -x "$out/4-double-click.png"
+sleep 20
+screencapture -x "$out/4-double-click-later.png"
 [[ -n "$(limit 10 lsof -t "$data/statev2.sqlite" 2>/dev/null)" ]] && ok "it opens and stays open" || bad "it opens and stays open"
 run 0 "Nothing was changed" "the line while the right app is open"
-pkill -TERM -f "/T3 Code \\(Beta\\)\\.app/Contents/MacOS/"; sleep 6
+pkill -TERM -f "/T3 Code \\(Beta\\)\\.app/Contents/MacOS/"
+for _ in $(seq 1 30); do pgrep -f "/T3 Code \\(Beta\\)\\.app/Contents/MacOS/" >/dev/null || break; sleep 1; done
+pgrep -fl "/T3 Code \\(Beta\\)\\.app/Contents/" | cut -c1-160 | sed 's/^/      still there: /'
 fi
 
 title "Homebrew's own upgrades, and the official app asked for by mistake"
