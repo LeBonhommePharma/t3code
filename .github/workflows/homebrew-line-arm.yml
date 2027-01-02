@@ -1,0 +1,94 @@
+name: Check the Homebrew line on Apple silicon
+
+# The line its owner is given, with the build the recipe names, in the states that Mac can be in.
+on:
+  push:
+    branches: ["build/homebrew-check"]
+    paths: [".github/workflows/homebrew-line-arm.yml"]
+
+permissions:
+  actions: read # the apps are files of builds
+  contents: read
+
+jobs:
+  later:
+    name: A later version to offer
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NEW2: 0.1.18-pr.5.9002
+    outputs:
+      id: ${{ steps.up.outputs.artifact-id }}
+      sha: ${{ steps.make.outputs.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: homebrew-check
+      - id: make
+        shell: bash
+        run: |
+          set -euo pipefail
+          id="$(curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/homebrew/Casks/t3code-beta.rb" | sed -nE 's/.*artifact: "([0-9]+)".*/\1/p')"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/now.zip"
+          mkdir made
+          bash homebrew-check/make-build.sh "$RUNNER_TEMP/now.zip" "$NEW2" "$PWD/made/T3-Code-$NEW2-arm64.zip"
+          echo "sha=$(shasum -a 256 made/*.zip | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - id: up
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: made/T3-Code-${{ env.NEW2 }}-arm64.zip
+          archive: false
+          retention-days: 3
+  line:
+    name: The line (${{ matrix.runner }})
+    needs: [later]
+    strategy:
+      fail-fast: false
+      matrix:
+        # xcode-27 is GitHub's macOS 27, the version on LP's Mac.
+        runner: [xcode-27, macos-26]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
+    env:
+      GH_TOKEN: ${{ github.token }}
+      LINE_COMMIT: "23e84871e134b466b4aeb7fe4e1244b50c0c485e"
+      OUT: ${{ github.workspace }}/shots
+      NEW2: 0.1.18-pr.5.9002
+      NEW2_ID: ${{ needs.later.outputs.id }}
+      NEW2_SHA: ${{ needs.later.outputs.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/scripts...
+          save-pnpm-store: "false"
+      - name: Get the two former apps
+        shell: bash
+        run: |
+          set -euo pipefail
+          sw_vers; uname -m; brew --version
+          gh run download 53187947061 -R "$GITHUB_REPOSITORY" -n t3code-lp-mac -D "$RUNNER_TEMP/built"
+          mv "$RUNNER_TEMP"/built/*.zip "$RUNNER_TEMP/lp.zip"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/official.zip" \
+            "https://github.com/pingdotgg/t3code/releases/download/v0.1.18/T3-Code-0.1.18-arm64.zip"
+      - name: Run the line
+        shell: bash
+        run: |
+          cp homebrew-check/open-app.ts scripts/
+          bash homebrew-check/line.sh "$RUNNER_TEMP/lp.zip" "$RUNNER_TEMP/official.zip"
+      - name: Print the pictures
+        if: always()
+        shell: bash
+        run: |
+          shopt -s nullglob
+          for file in "$OUT"/*.png; do
+            name="$(basename "$file" .png)"
+            sips -s format jpeg -s formatOptions 55 -Z 1280 "$file" --out "$RUNNER_TEMP/$name.jpg" >/dev/null
+            echo "PICTURE $name"
+            base64 -i "$RUNNER_TEMP/$name.jpg" | fold -w 20000
+            echo "END $name"
+          done
