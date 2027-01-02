@@ -64,6 +64,15 @@ offer() { # version, artifact, sha256
   change -e "s/^(  version )\"[^\"]*\"/\\1\"$1\"/" -e "s/^(  sha256 )\"[^\"]*\"/\\1\"$3\"/" \
     -e "s/(artifact: )\"[^\"]*\"/\\1\"$2\"/"
 }
+only_mine() {
+  local label="$1"
+  [[ "$(t3_apps)" == "T3 Code (Beta).app" ]] && ok "$label: one T3 Code in Applications" || bad "$label: one T3 Code in Applications, found $(t3_apps)"
+  mine && codesign --verify --deep --strict "$beta" && ok "$label: it is LP's build, whole" || bad "$label: it is LP's build, whole"
+  [[ "$(xattr -lr "$beta" 2>/dev/null | grep -c com.apple.quarantine)" == 0 ]] && ok "$label: macOS has no download mark to refuse" || bad "$label: download mark"
+  brew list --cask --full-name 2>/dev/null | grep -qx "lebonhommepharma/t3code/t3code-beta" && ok "$label: Homebrew has it as LP's own" || { bad "$label: Homebrew has it as LP's own"; brew list --cask --full-name; }
+  [[ -z "$(openable_in_keep)" ]] && ok "$label: no app left in t3code-lp" || { bad "$label: no app left in t3code-lp"; openable_in_keep; }
+  [[ ! -d "$caskroom/t3-code" && ! -d "$caskroom/t3-code@nightly" ]] && ok "$label: no record of the official app" || bad "$label: no record of the official app"
+}
 lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 by_identity() { limit 15 osascript -e 'POSIX path of (path to application id "com.t3tools.t3code")' 2>&1; }
 openable_in_keep() { find "$keep" -type d -name '*.app' -prune 2>/dev/null; }
@@ -83,6 +92,10 @@ SCRIPT
 mkdir -p "$HOME/.config/gh"
 printf 'github.com:\n    oauth_token: %s\n    user: check\n    git_protocol: https\n' "$GH_TOKEN" > "$HOME/.config/gh/hosts.yml"
 unset GH_TOKEN GITHUB_TOKEN
+
+for helper in ok bad title limit exe step_of fingerprint t3_apps mine state run open_app offer only_mine by_identity openable_in_keep answer_keychain; do
+  [[ "$(type -t "$helper")" == function ]] || { echo "the check itself is broken: no $helper"; exit 9; }
+done
 
 title "A recipe of the test's own, with two builds to offer"
 git clone -q --bare --single-branch --branch homebrew "https://github.com/$GITHUB_REPOSITORY" "$RUNNER_TEMP/remote.git"
@@ -144,7 +157,10 @@ only_mine "after the line"
 [[ "$(fingerprint "$keep/before-homebrew/userdata")" == "$before" ]] && ok "the copy is identical" || bad "the copy is identical"
 ls -1 "$keep" "$keep/before-homebrew/apps" | sed 's/^/      /'
 ls -1 "$HOME/.Trash" 2>&1 | sed 's/^/      Trash: /'
-who="$(by_identity)"; [[ "${who%/}" == "$beta" ]] && ok "macOS goes to it by identity" || bad "macOS goes to it by identity: $who"
+who="$(by_identity)"
+if [[ "${who%/}" == "$beta" ]]; then ok "macOS goes to it by identity"
+elif [[ "$OPENS" == yes ]]; then bad "macOS goes to it by identity: $who"
+else echo "      not seen: an Intel Mac has no app for this identity ($who)"; fi
 
 title "The same line again"
 was="$(state)"
