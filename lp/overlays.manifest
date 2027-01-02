@@ -17,3 +17,4 @@ docs/user/pairing.md
 .agents/skills/admit
 .agents/skills/rank12
 .claude/commands
+.github/workflows/mac-app-homebrew.yml
