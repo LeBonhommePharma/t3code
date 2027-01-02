@@ -11,6 +11,7 @@ official_zip="$2"
 line() { curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$LINE_COMMIT/install.sh" | bash -s -- "$@"; }
 
 OPENS="${OPENS:-yes}"
+PART="${PART:-tonight official later}"
 apps="/Applications"
 beta="$apps/T3 Code (Beta).app"
 lp="$apps/T3 Code (LP unofficial).app"
@@ -109,7 +110,7 @@ printf 'github.com:\n    oauth_token: %s\n    user: check\n    git_protocol: htt
 unset GH_TOKEN GITHUB_TOKEN
 
 title "A recipe of the test's own, with two builds to offer"
-draft="check-$GITHUB_RUN_ID-$(uname -m)-$(sw_vers -productVersion)"
+draft="check-$GITHUB_RUN_ID-${PART// /}-$(uname -m)-$(sw_vers -productVersion)"
 new1="0.1.18-pr.5.9001"
 new2="0.1.18-pr.5.9002"
 make_build "$new1" "$RUNNER_TEMP/T3-Code-$new1.zip"
@@ -155,8 +156,9 @@ echo "macOS answers for the identity with: $(by_identity)"
 before_step="$(step_of "$data")"
 echo "data is at step $before_step; apps: $(t3_apps)"
 
-title "While T3 Code is open"
 hold="$RUNNER_TEMP/hold"
+if [[ "$PART" == *tonight* ]]; then
+title "While T3 Code is open"
 open_app --executable "$(exe "$lp")" --name 2-open --hold "$hold" >/dev/null 2>&1 &
 opener=$!
 for _ in $(seq 1 60); do [[ -f "$hold" ]] && break; sleep 1; done
@@ -220,7 +222,9 @@ run 0 "UNDONE" "undo" --undo
 brew list --cask 2>/dev/null | grep -q t3code-beta && bad "Homebrew let go of it" || ok "Homebrew let go of it"
 [[ "$(step_of "$data")" == "$before_step" ]] && ok "the data suits the app that came back" || bad "the data suits the app that came back"
 run 1 "there is nothing to take back" "undo twice" --undo
+fi
 
+if [[ "$PART" == *official* ]]; then
 title "With Homebrew's record of the official app, and that app in the Trash"
 brew install --cask t3-code 2>&1 | tail -2 | sed 's/^/      /'
 mkdir -p "$RUNNER_TEMP/trashed" && mv "$beta" "$RUNNER_TEMP/trashed/"
@@ -238,7 +242,9 @@ run 0 "is your only T3 Code, and Homebrew has it as yours" "the line with both a
 only_mine "both apps"
 run 0 "UNDONE" "undo with both apps" --undo
 [[ "$(t3_apps)" == "T3 Code (Beta).app|T3 Code (LP unofficial).app" ]] && ! mine && codesign --verify --deep --strict "$beta" && ok "both are back, whole" || bad "both are back: $(t3_apps)"
+fi
 
+if [[ "$PART" == *later* ]]; then
 title "Homebrew fails halfway"
 change 's/^  app "T3 Code \(Beta\)\.app"/  app "Not there.app"/'
 own_recipe
@@ -266,6 +272,7 @@ now="$(brew list --cask --versions t3code-beta | awk '{print $2}')"
 [[ "$version" != "$now" && "$now" == "$new2" ]] && ok "brew upgrade moved it from $version to $now" || bad "brew upgrade moved it from $version to $now"
 [[ "$(t3_apps)" == "T3 Code (Beta).app" ]] && mine && ok "still one app, LP's build" || bad "still one app, LP's build: $(t3_apps)"
 run 0 "Nothing was changed" "the line after an upgrade"
+fi
 
 echo
 echo "failures: $failures"
