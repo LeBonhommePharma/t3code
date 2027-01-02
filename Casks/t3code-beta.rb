@@ -1,23 +1,23 @@
-# LP's own build of this fork, for LP's own Mac. It is not an official T3 Code release and is not
-# offered to anyone else: the app sits in a draft release that only this repository's owner can open.
+# LP's own build of this fork, for LP's own Mac. It is not an official T3 Code release, and there is
+# no release of it: the app is a file of the fork's own build, which GitHub keeps for 90 days.
 
-# Gets one file of a draft release with GitHub's own command, as the account it is signed in to.
-class LpDraftReleaseDownloadStrategy < AbstractFileDownloadStrategy
+# Gets one file of a build with GitHub's own command, as the account it is signed in to.
+class LpBuildDownloadStrategy < AbstractFileDownloadStrategy
   def fetch(timeout: nil)
     return if cached_location.exist?
 
     gh = which("gh", ORIGINAL_PATHS)
     raise "GitHub's command line tool is missing. Install it with: brew install gh" unless gh
 
-    asset = meta.fetch(:data).fetch(:asset)
+    artifact = meta.fetch(:data).fetch(:artifact)
     ohai "Downloading T3 Code (Beta) from LP's fork"
     temporary_path.dirname.mkpath
-    done = system(gh.to_s, "api", "-H", "Accept: application/octet-stream",
-                  "repos/LeBonhommePharma/t3code/releases/assets/#{asset}",
+    done = system(gh.to_s, "api", "repos/LeBonhommePharma/t3code/actions/artifacts/#{artifact}/zip",
                   out: temporary_path.to_s)
     unless done
       temporary_path.unlink if temporary_path.exist?
-      raise "GitHub didn't hand over the app. Sign in as the fork's owner with: gh auth login"
+      raise "GitHub didn't hand over the app. Either gh isn't signed in (gh auth login), or this build is over " \
+            "90 days old and the fork has to build a new one."
     end
     cached_location.dirname.mkpath
     temporary_path.rename(cached_location)
@@ -28,9 +28,9 @@ cask "t3code-beta" do
   version "0.0.0"
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
 
-  url "https://github.com/LeBonhommePharma/t3code/releases/download/mac-#{version}/T3-Code-#{version}-arm64.zip",
-      using: LpDraftReleaseDownloadStrategy,
-      data:  { asset: "0" }
+  url "https://github.com/LeBonhommePharma/t3code/actions/T3-Code-#{version}-arm64.zip",
+      using: LpBuildDownloadStrategy,
+      data:  { artifact: "0" }
   name "T3 Code (Beta)"
   desc "LP's unofficial build of T3 Code, with switching between plans"
   homepage "https://github.com/LeBonhommePharma/t3code"

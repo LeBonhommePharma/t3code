@@ -232,11 +232,11 @@ install_one() {
     return 0
   fi
   check_closed
-  # Only someone who may write to the fork sees its drafts, and the app sits in one. Homebrew hands
-  # no tokens of the shell on to its recipes, so gh has to manage without them here too.
+  # GitHub hands a build's file only to someone signed in. Homebrew passes no tokens of the shell on to
+  # its recipes, so gh has to manage without them here too.
   [[ "$(env -u GH_TOKEN -u GITHUB_TOKEN "$(command -v gh || echo "${BREW%/brew}/gh")" \
-    api "repos/$REPO/releases?per_page=100" --jq 'any(.[]; .draft)' 2>/dev/null)" == true ]] ||
-    stop "GitHub's gh command isn't signed in as the fork's owner. Nothing was changed. Sign in with: gh auth login"
+    api "repos/$REPO" --jq .full_name 2>/dev/null)" == "$REPO" ]] ||
+    stop "GitHub's gh command isn't signed in, or GitHub can't be reached. Nothing was changed. Sign in with: gh auth login"
 
   say "Getting your build..."
   log="$(mktemp "${TMPDIR:-/tmp}/t3lp-brew.XXXXXX")"
