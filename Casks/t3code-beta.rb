@@ -25,12 +25,12 @@ class LpBuildDownloadStrategy < AbstractFileDownloadStrategy
 end
 
 cask "t3code-beta" do
-  version "0.0.0"
-  sha256 "0000000000000000000000000000000000000000000000000000000000000000"
+  version "0.1.18-pr.5.11"
+  sha256 "c20d28993755382614aa2797b1e04a6ce63a9eb1c72f4fd6561d54921ec7961c"
 
   url "https://github.com/LeBonhommePharma/t3code/actions/T3-Code-#{version}-arm64.zip",
       using: LpBuildDownloadStrategy,
-      data:  { artifact: "0" }
+      data:  { artifact: "18439628669" }
   name "T3 Code (Beta)"
   desc "LP's unofficial build of T3 Code, with switching between plans"
   homepage "https://github.com/LeBonhommePharma/t3code"
