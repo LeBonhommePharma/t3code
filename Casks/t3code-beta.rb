@@ -52,4 +52,15 @@ cask "t3code-beta" do
         args:         ["-dr", "com.apple.quarantine", "{{staged_path}}/T3 Code (Beta).app"],
         must_succeed: false
   end
+
+  # Agents run inside the app. An upgrade would take it out from under them, so it waits instead.
+  uninstall_preflight_steps do
+    run "/bin/sh",
+        args: ["-c", <<~'SH']
+          if /usr/bin/pgrep -f '/T3 Code \(Beta\)\.app/Contents/MacOS/' >/dev/null; then
+            echo "T3 Code is open. Quit it with Command Q, then run the same command again." >&2
+            exit 1
+          fi
+        SH
+  end
 end
