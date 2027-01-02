@@ -5,7 +5,7 @@ name: Mac app for Homebrew
 # recipe on the `homebrew` branch is public. `brew upgrade t3code-beta` then finds the new version.
 on:
   push:
-    branches: [main]
+    branches: [main, build/homebrew]
     paths:
       - "apps/desktop/**"
       - "apps/server/**"
