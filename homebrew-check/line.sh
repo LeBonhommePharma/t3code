@@ -234,7 +234,7 @@ rm -f "$hold"; wait "$opener"; sleep 3
 brew upgrade t3code-beta 2>&1 | tail -6 | sed 's/^/      /'
 now="$(brew list --cask --versions t3code-beta | awk '{print $2}')"
 [[ "$version" != "$now" && "$now" == "$NEW2" ]] && ok "brew upgrade moved it from $version to $now" || bad "brew upgrade moved it from $version to $now"
-[[ "$(t3_apps)" == "T3 Code (Beta).app" ]] && mine && ok "still one app, LP's build" || bad "still one app, LP's build: $(t3_apps)"
+only_mine "after the upgrade"
 run 0 "Nothing was changed" "the line after an upgrade"
 fi
 

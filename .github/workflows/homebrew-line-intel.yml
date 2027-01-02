@@ -59,7 +59,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [tonight]
+        part: [tonight, later]
     runs-on: macos-15-intel
     timeout-minutes: 40
     env:
