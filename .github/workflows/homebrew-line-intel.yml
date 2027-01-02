@@ -1,0 +1,37 @@
+name: Check the Homebrew line on an Intel Mac
+
+# The app itself can't open there. Everything around it can be seen: Homebrew, the Trash, the zips, the undo.
+on:
+  push:
+    branches: ["build/homebrew-check"]
+    paths: ["homebrew-check/line.sh", ".github/workflows/homebrew-line-intel.yml"]
+
+permissions:
+  actions: read # LP's present build sits in an earlier run
+  contents: write # only an account that may write sees a draft release
+
+jobs:
+  line:
+    name: The line (Intel)
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      LINE_COMMIT: "6b561e877ce93481ce8d2960e46f437316f499d4"
+      OPENS: "no"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Get both apps
+        shell: bash
+        run: |
+          set -euo pipefail
+          sw_vers; brew --version
+          gh run download 53187947061 -R "$GITHUB_REPOSITORY" -n t3code-lp-mac -D "$RUNNER_TEMP/built"
+          mv "$RUNNER_TEMP"/built/*.zip "$RUNNER_TEMP/lp.zip"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/official.zip" \
+            "https://github.com/pingdotgg/t3code/releases/download/v0.1.18/T3-Code-0.1.18-arm64.zip"
+      - name: Run the line
+        shell: bash
+        run: bash homebrew-check/line.sh "$RUNNER_TEMP/lp.zip" "$RUNNER_TEMP/official.zip"
