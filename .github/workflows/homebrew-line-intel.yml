@@ -7,11 +7,54 @@ on:
     paths: ["homebrew-check/line.sh", ".github/workflows/homebrew-line-intel.yml"]
 
 permissions:
-  actions: read # LP's present build sits in an earlier run
-  contents: write # only an account that may write sees a draft release
+  actions: read # the apps are files of builds
+  contents: read
 
 jobs:
+  builds:
+    name: Two builds to offer
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NEW1: 0.1.18-pr.5.9001
+      NEW2: 0.1.18-pr.5.9002
+    outputs:
+      id1: ${{ steps.one.outputs.artifact-id }}
+      id2: ${{ steps.two.outputs.artifact-id }}
+      sha1: ${{ steps.make.outputs.sha1 }}
+      sha2: ${{ steps.make.outputs.sha2 }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: homebrew-check
+      - id: make
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download 53187947061 -R "$GITHUB_REPOSITORY" -n t3code-lp-mac -D "$RUNNER_TEMP/built"
+          mkdir made
+          for n in 1 2; do
+            v="NEW$n"; zip="made/T3-Code-${!v}-arm64.zip"
+            bash homebrew-check/make-build.sh "$RUNNER_TEMP"/built/*.zip "${!v}" "$PWD/$zip"
+            echo "sha$n=$(shasum -a 256 "$zip" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          done
+      - id: one
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: made/T3-Code-${{ env.NEW1 }}-arm64.zip
+          archive: false
+          retention-days: 1
+      - id: two
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: made/T3-Code-${{ env.NEW2 }}-arm64.zip
+          archive: false
+          retention-days: 1
+
   line:
+    needs: [builds]
     name: The line (Intel, ${{ matrix.part }})
     strategy:
       fail-fast: false
@@ -21,9 +64,15 @@ jobs:
     timeout-minutes: 40
     env:
       GH_TOKEN: ${{ github.token }}
-      LINE_COMMIT: "e2fbf8c84e41c31745bda168f770b4eb7f2bf16f"
+      LINE_COMMIT: "23e84871e134b466b4aeb7fe4e1244b50c0c485e"
       OPENS: "no"
       PART: ${{ matrix.part }}
+      NEW1: 0.1.18-pr.5.9001
+      NEW1_ID: ${{ needs.builds.outputs.id1 }}
+      NEW1_SHA: ${{ needs.builds.outputs.sha1 }}
+      NEW2: 0.1.18-pr.5.9002
+      NEW2_ID: ${{ needs.builds.outputs.id2 }}
+      NEW2_SHA: ${{ needs.builds.outputs.sha2 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
