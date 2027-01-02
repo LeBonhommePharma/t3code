@@ -1,0 +1,19 @@
+name: Check the Homebrew line
+
+on:
+  push:
+    branches: ["build/homebrew-check"]
+    paths: ["homebrew-check/tap.sh", ".github/workflows/homebrew-check.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  tap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: homebrew-check
+      - run: bash homebrew-check/tap.sh /home/linuxbrew/.linuxbrew/bin/brew
