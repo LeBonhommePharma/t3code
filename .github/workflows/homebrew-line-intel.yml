@@ -2,9 +2,7 @@ name: Check the Homebrew line on an Intel Mac
 
 # The app itself can't open there. Everything around it can be seen: Homebrew, the Trash, the zips, the undo.
 on:
-  push:
-    branches: ["build/homebrew-check"]
-    paths: ["homebrew-check/line.sh", ".github/workflows/homebrew-line-intel.yml"]
+  workflow_dispatch:
 
 permissions:
   actions: read # the apps are files of builds

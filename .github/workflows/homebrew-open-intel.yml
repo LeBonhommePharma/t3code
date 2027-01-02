@@ -1,0 +1,89 @@
+name: Open the Intel build after the Homebrew line
+
+on:
+  push:
+    branches: ["build/homebrew-check"]
+    paths: [".github/workflows/homebrew-open-intel.yml"]
+
+permissions:
+  actions: read # the apps are files of builds
+  contents: read
+
+jobs:
+  app:
+    name: Offer the Intel build
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    outputs:
+      id: ${{ steps.up.outputs.artifact-id }}
+      version: ${{ steps.pick.outputs.version }}
+      sha: ${{ steps.pick.outputs.sha }}
+    steps:
+      - id: pick
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download 53234596174 -R "$GITHUB_REPOSITORY" -n desktop-mac-x64 -D built
+          ls -l built
+          zip="$(ls built/T3-Code-*-x64.zip)"; mkdir made; mv "$zip" made/
+          version="${zip##*/T3-Code-}"
+          { echo "version=${version%-x64.zip}"; echo "sha=$(sha256sum made/* | cut -d' ' -f1)"; echo "file=$(ls made/*)"; } | tee -a "$GITHUB_OUTPUT"
+      - id: up
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ steps.pick.outputs.file }}
+          archive: false
+          retention-days: 1
+  line:
+    name: The line, then the app (${{ matrix.runner }})
+    needs: [app]
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26-intel, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      LINE_COMMIT: "23e84871e134b466b4aeb7fe4e1244b50c0c485e"
+      OPENS: new
+      PART: tonight
+      OUT: ${{ github.workspace }}/shots
+      NEW1: ${{ needs.app.outputs.version }}
+      NEW1_ID: ${{ needs.app.outputs.id }}
+      NEW1_SHA: ${{ needs.app.outputs.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/scripts...
+          save-pnpm-store: "false"
+      - name: Get the two former apps
+        shell: bash
+        run: |
+          set -euo pipefail
+          sw_vers; uname -m; brew --version
+          gh run download 53187947061 -R "$GITHUB_REPOSITORY" -n t3code-lp-mac -D "$RUNNER_TEMP/built"
+          mv "$RUNNER_TEMP"/built/*.zip "$RUNNER_TEMP/lp.zip"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/official.zip" \
+            "https://github.com/pingdotgg/t3code/releases/download/v0.1.18/T3-Code-0.1.18-arm64.zip"
+      - name: Run the line
+        shell: bash
+        run: |
+          cp homebrew-check/open-app.ts scripts/
+          bash homebrew-check/line.sh "$RUNNER_TEMP/lp.zip" "$RUNNER_TEMP/official.zip"
+      - name: Print the pictures
+        if: always()
+        shell: bash
+        run: |
+          shopt -s nullglob
+          for file in "$OUT"/*.png; do
+            name="$(basename "$file" .png)"
+            sips -s format jpeg -s formatOptions 55 -Z 1280 "$file" --out "$RUNNER_TEMP/$name.jpg" >/dev/null
+            echo "PICTURE $name"
+            base64 -i "$RUNNER_TEMP/$name.jpg" | fold -w 20000
+            echo "END $name"
+          done

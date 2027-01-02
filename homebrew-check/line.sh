@@ -4,6 +4,7 @@
 #
 # On an Intel Mac LP's app can't open. OPENS=no then stands in for an open app with processes that hold
 # the same file or carry the same path, and for the new build with LP's present one under the new name.
+# OPENS=new is an Intel Mac whose new build is a real one for Intel: that one opens, LP's former one can't.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 lp_zip="$1"
@@ -47,7 +48,7 @@ run() { # expected exit, expected words, label, args...
   if [[ "$code" == "$want" && "$said" == *"$words"* ]]; then ok "$label"; else bad "$label (exit $code)"; fi
 }
 open_app() {
-  if [[ "$OPENS" == yes ]]; then node scripts/open-app.ts --out "$out" "$@"; return; fi
+  if [[ "$OPENS" == yes || ( "$OPENS" == new && "$*" == *"$beta/"* ) ]]; then node scripts/open-app.ts --out "$out" "$@"; return; fi
   while (($#)); do
     if [[ "$1" == --hold ]]; then
       (exec -a "$beta/Contents/MacOS/T3 Code (Beta)" tail -f "$data/statev2.sqlite") >/dev/null 2>&1 &
@@ -110,7 +111,7 @@ if [[ "$OPENS" != yes ]]; then
   own_recipe
 fi
 
-if [[ "$OPENS" == yes ]]; then
+if [[ "$OPENS" != no ]]; then
 keychain="$RUNNER_TEMP/lp-check.keychain-db"
 security create-keychain -p lp-check "$keychain"
 security set-keychain-settings "$keychain"
@@ -129,6 +130,11 @@ cp "$official_zip" "$keep/official-app/T3 Code (Beta).zip"
 for app in "$lp" "$keep/app-20270101T194510/T3 Code (LP unofficial).app" "$HOME/.Trash/T3 Code (Beta).app"; do "$lsregister" -f "$app"; done
 open_app --executable "$(exe "$lp")" --name 1-lp-unofficial --switch on && ok "LP's present build opens" || bad "LP's present build opens"
 echo "macOS answers for the identity with: $(by_identity)"
+if [[ "$OPENS" == new ]]; then
+  # What LP's former app would have left: its key, and the switch turned on.
+  security add-generic-password -a "t3code Key" -s "t3code Safe Storage" -w "$(openssl rand -base64 16)" "$keychain"
+  echo '{"switchLimitedThreads":true}' > "$data/settings.json"
+fi
 before_step="$(step_of "$data")"
 echo "data is at step $before_step; apps: $(t3_apps)"
 
@@ -167,7 +173,7 @@ was="$(state)"
 run 0 "Nothing was changed" "the same line again"
 [[ "$(state)" == "$was" ]] && ok "and nothing did change" || { bad "and nothing did change"; diff <(echo "$was") <(state); }
 
-if [[ "$OPENS" == yes ]]; then
+if [[ "$OPENS" != no ]]; then
 title "It opens on the same data, after macOS's one question"
 open_app --executable "$(exe "$beta")" --name 3-beta --expect-switch true > "$RUNNER_TEMP/first.txt" 2>&1 &
 opener=$!
