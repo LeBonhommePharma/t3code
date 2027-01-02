@@ -173,7 +173,8 @@ pkill -TERM -f "/T3 Code \\(Beta\\)\\.app/Contents/MacOS/"; sleep 6
 fi
 
 title "Homebrew's own upgrades, and the official app asked for by mistake"
-brew upgrade 2>&1 | grep -i "t3" | sed 's/^/      /'
+# A plain upgrade would also renew everything else on this cloud Mac, which takes an hour: ask what it would do.
+brew upgrade --dry-run 2>&1 | grep -i "t3" | sed 's/^/      it would upgrade: /'
 brew upgrade --cask --greedy 2>&1 | grep -i "t3" | sed 's/^/      /'
 only_mine "after brew upgrade --greedy"
 brew install --cask t3-code 2>&1 | tail -4 | sed 's/^/      /'
