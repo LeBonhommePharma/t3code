@@ -1,0 +1,21 @@
+name: Which cloud Macs are free
+
+on:
+  push:
+    branches: ["build/homebrew-check"]
+    paths: [".github/workflows/mac-probe.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  free:
+    name: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-14, macos-15, macos-26, xcode-27, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 3
+    steps:
+      - run: sw_vers; brew --version | head -1; df -h / | tail -1
