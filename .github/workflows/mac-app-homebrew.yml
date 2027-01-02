@@ -1,8 +1,8 @@
 name: Mac app for Homebrew
 
-# Builds this fork's Mac app for its owner's own Mac and hands it to Homebrew. It is not a public
-# release: the app goes into a draft release that only the repository's owner can open, and only the
-# recipe on the `homebrew` branch is public. `brew upgrade t3code-beta` then finds the new version.
+# Builds this fork's Mac app for its owner's own Mac and hands it to Homebrew. It makes no release:
+# the app stays a file of this build, which GitHub keeps for 90 days, and the recipe on the `homebrew`
+# branch names it. `brew upgrade t3code-beta` then finds the new version.
 on:
   push:
     branches: [main, build/homebrew]
@@ -23,7 +23,7 @@ permissions:
 
 # Only the newest commit is worth a build. A publish that has started is never cut short.
 concurrency:
-  group: mac-app-homebrew
+  group: mac-app-for-homebrew
   cancel-in-progress: false
 
 jobs:
@@ -119,8 +119,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      actions: write # removes the build's files once the draft holds them
-      contents: write # the draft release, and the recipe's branch
+      actions: read # reads the app back the way Homebrew will
+      contents: write # the recipe's branch
     env:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.bundle.outputs.version }}
@@ -135,44 +135,34 @@ jobs:
           name: desktop-mac-arm64
           path: built
 
-      - name: Put the app in a draft release
-        id: draft
-        shell: bash
-        run: |
-          set -euo pipefail
-          zip="T3-Code-${VERSION}-arm64.zip"
-          sha256="$(sha256sum "built/$zip" | cut -d' ' -f1)"
-          gh release create "mac-$VERSION" "built/$zip" -R "$GITHUB_REPOSITORY" --draft \
-            --target "$GITHUB_SHA" --title "LP's own Mac build $VERSION" \
-            --notes "Unofficial build of $GITHUB_SHA for the owner's own Mac, installed through the homebrew branch. Keep it a draft."
-          asset="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq ".[] | select(.draft and .tag_name == \"mac-$VERSION\") | .assets[] | select(.name == \"$zip\") | .id")"
-          [[ "$asset" =~ ^[0-9]+$ ]]
-          [[ "$(gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$asset" | sha256sum | cut -d' ' -f1)" == "$sha256" ]]
-          echo "asset=$asset" >> "$GITHUB_OUTPUT"
-          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+      # On its own and not zipped once more, so that Homebrew gets the app's own zip.
+      - name: Keep the app as a file of this build
+        id: app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: built/T3-Code-${{ needs.bundle.outputs.version }}-arm64.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Point the recipe at it
         shell: bash
         working-directory: recipe
         env:
-          ASSET: ${{ steps.draft.outputs.asset }}
-          SHA256: ${{ steps.draft.outputs.sha256 }}
+          ARTIFACT: ${{ steps.app.outputs.artifact-id }}
         run: |
           set -euo pipefail
+          sha256="$(sha256sum "../built/T3-Code-${VERSION}-arm64.zip" | cut -d' ' -f1)"
+          [[ "$ARTIFACT" =~ ^[0-9]+$ ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" | sha256sum | cut -d' ' -f1)" == "$sha256" ]]
           sed -i -E \
             -e "s/^(  version )\"[^\"]*\"/\1\"$VERSION\"/" \
-            -e "s/^(  sha256 )\"[^\"]*\"/\1\"$SHA256\"/" \
-            -e "s/(asset: )\"[^\"]*\"/\1\"$ASSET\"/" \
+            -e "s/^(  sha256 )\"[^\"]*\"/\1\"$sha256\"/" \
+            -e "s/(artifact: )\"[^\"]*\"/\1\"$ARTIFACT\"/" \
             Casks/t3code-beta.rb
-          [[ "$(grep -cE "\"($VERSION|$SHA256|$ASSET)\"" Casks/t3code-beta.rb)" == 3 ]]
+          [[ "$(grep -cE "\"($VERSION|$sha256|$ARTIFACT)\"" Casks/t3code-beta.rb)" == 3 ]]
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -am "t3code-beta $VERSION"
-          git push
-
-      - name: Remove the build's own copies
-        shell: bash
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '.artifacts[].id' |
-            while read -r id; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"; done
+          git pull --rebase origin homebrew
+          git push origin HEAD:homebrew
