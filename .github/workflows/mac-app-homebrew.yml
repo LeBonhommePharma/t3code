@@ -50,8 +50,8 @@ jobs:
         run: |
           set -euo pipefail
           # A "-pr." version carries no update feed, so the app never swaps itself for the official
-          # one. The 5 only keeps it above 0.1.18-pr.4.1, the build made by hand before this.
-          version="$(node -p "require('./apps/desktop/package.json').version")-pr.5.${GITHUB_RUN_NUMBER}"
+          # one. The 6 keeps it above 0.1.18-pr.5.11, which was built from a branch before this.
+          version="$(node -p "require('./apps/desktop/package.json').version")-pr.6.${GITHUB_RUN_NUMBER}"
           node scripts/update-release-package-versions.ts "$version"
           cp .env.example .env
           value() { sed -nE "s/^$1=\"?([^\"#]*)\"?.*$/\1/p" .env.example | tail -1 | sed 's/[[:space:]]*$//'; }
