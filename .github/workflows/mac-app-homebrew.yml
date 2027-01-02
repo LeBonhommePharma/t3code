@@ -169,7 +169,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -am "t3code-beta $VERSION"
-          git push
+          git pull --rebase origin homebrew
+          git push origin HEAD:homebrew
 
       - name: Remove the build's own copies
         shell: bash
