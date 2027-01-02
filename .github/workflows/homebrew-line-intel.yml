@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 40
     env:
       GH_TOKEN: ${{ github.token }}
-      LINE_COMMIT: "6b561e877ce93481ce8d2960e46f437316f499d4"
+      LINE_COMMIT: "e2fbf8c84e41c31745bda168f770b4eb7f2bf16f"
       OPENS: "no"
       PART: ${{ matrix.part }}
     steps:
