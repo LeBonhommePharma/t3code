@@ -78,6 +78,13 @@ app_version() { /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "
 # How far the data's own structure has moved on; an app refuses data from a newer one.
 data_step() { sqlite3 -readonly "$1/statev2.sqlite" 'select max(migration_id) from effect_sql_migrations' 2>/dev/null; }
 
+# Read whole before looking: with pipefail, a grep that stops early would read as "no such command".
+brew_has() {
+  local all
+  all="$("$BREW" commands 2>/dev/null)"
+  [[ $'\n'"$all"$'\n' == *$'\n'"$1"$'\n'* ]]
+}
+
 installed_version() { "$BREW" list --cask --versions "$TOKEN" 2>/dev/null | awk '{print $2}'; }
 
 # LP's build, whole, where Homebrew put it. Homebrew's record alone doesn't tell: the app can have been
@@ -193,7 +200,7 @@ add_tap() {
   git -C "$dir" symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$TAP_BRANCH" || return 1
   [[ -f "$dir/Casks/$TOKEN.rb" ]] || return 1
   # Homebrew runs no recipe from outside its own catalogue until it is trusted. Only this one is.
-  if "$BREW" commands 2>/dev/null | grep -qx trust; then "$BREW" trust --cask "$CASK" >/dev/null 2>&1 || return 1; fi
+  if brew_has trust; then "$BREW" trust --cask "$CASK" >/dev/null 2>&1 || return 1; fi
 }
 
 check_result() { mine_is_there && [[ -z "$(other_apps)" && -z "$(official_records)" ]]; }
@@ -227,8 +234,8 @@ install_one() {
   check_closed
   # Only someone who may write to the fork sees its drafts, and the app sits in one. Homebrew hands
   # no tokens of the shell on to its recipes, so gh has to manage without them here too.
-  env -u GH_TOKEN -u GITHUB_TOKEN "$(command -v gh || echo "${BREW%/brew}/gh")" \
-    api "repos/$REPO/releases?per_page=100" --jq 'any(.[]; .draft)' 2>/dev/null | grep -qx true ||
+  [[ "$(env -u GH_TOKEN -u GITHUB_TOKEN "$(command -v gh || echo "${BREW%/brew}/gh")" \
+    api "repos/$REPO/releases?per_page=100" --jq 'any(.[]; .draft)' 2>/dev/null)" == true ]] ||
     stop "GitHub's gh command isn't signed in as the fork's owner. Nothing was changed. Sign in with: gh auth login"
 
   say "Getting your build..."
@@ -309,7 +316,7 @@ undo() {
     mv "$T3_DATA" "$aside/userdata" && mv "$T3_DATA.restoring-$STAMP" "$T3_DATA"
     say "Your data is back as it was before. What was written since is kept in $aside."
   fi
-  if "$BREW" commands 2>/dev/null | grep -qx untrust; then "$BREW" untrust --cask "$CASK" >/dev/null 2>&1; fi
+  if brew_has untrust; then "$BREW" untrust --cask "$CASK" >/dev/null 2>&1; fi
   "$BREW" untap "$TAP" >/dev/null 2>&1
   rm -f "$LATEST"
   say "UNDONE: the T3 Code apps are as they were before. The copies stay in $from."
