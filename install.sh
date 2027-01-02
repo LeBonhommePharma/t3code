@@ -1,7 +1,8 @@
 #!/bin/bash
 # Leaves one T3 Code on LP's Mac: LP's own build, named T3 Code (Beta), installed by Homebrew.
-# Threads and settings stay where they are, with a copy made first. Deletes nothing: every other
-# T3 Code app is zipped, the zip is checked, and the app goes to the Trash.
+# Threads and settings stay where they are, with a copy made first. Erases nothing of LP's: every
+# other T3 Code app in Applications is zipped, the zip is checked, and the app goes to the Trash,
+# and so do the apps that earlier lines set aside in ~/t3code-lp.
 #
 #   install.sh          one T3 Code, through Homebrew
 #   install.sh --undo   take that one out and put back what it replaced
@@ -22,6 +23,7 @@ T3_DATA="$HOME/.t3/userdata"
 APP_PROFILE="$HOME/Library/Application Support/t3code-v2"
 KEEP="$HOME/t3code-lp"
 STAMP="$(date +%Y%m%dT%H%M%S)"
+while [[ -e "$KEEP/before-homebrew-$STAMP" ]]; do sleep 1; STAMP="$(date +%Y%m%dT%H%M%S)"; done
 LATEST="$KEEP/before-homebrew" # the run that --undo takes back
 
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_INSTALL_CLEANUP=1
@@ -78,13 +80,44 @@ data_step() { sqlite3 -readonly "$1/statev2.sqlite" 'select max(migration_id) fr
 
 installed_version() { "$BREW" list --cask --versions "$TOKEN" 2>/dev/null | awk '{print $2}'; }
 
-# Every T3 Code app in Applications, except the one Homebrew put there from LP's recipe.
+# LP's build, whole, where Homebrew put it. Homebrew's record alone doesn't tell: the app can have been
+# moved out, or another one dragged over it.
+mine_is_there() {
+  local version
+  version="$(installed_version)"
+  [[ -n "$version" && "$(app_version "$APPS/$APP_NAME")" == "$version" ]] &&
+    codesign --verify --deep --strict "$APPS/$APP_NAME" 2>/dev/null
+}
+
+# Every T3 Code app in Applications, except that one.
 other_apps() {
   local app mine=""
-  [[ -n "$(installed_version)" ]] && mine="$APPS/$APP_NAME"
+  mine_is_there && mine="$APPS/$APP_NAME"
   for app in "$APPS"/*.app; do
     [[ -d "$app" && ! -L "$app" && "$app" != "$mine" ]] || continue
     [[ "$(app_id "$app")" == "$APP_ID" ]] && printf '%s\n' "$app"
+  done
+  return 0
+}
+
+# Apps that earlier lines set aside. They carry the same identity as the one in Applications, so
+# macOS can open either.
+spare_apps() {
+  local app
+  [[ -d "$KEEP" ]] || return 0
+  find "$KEEP" -type d -name '*.app' -prune -print 2>/dev/null | sort | while IFS= read -r app; do
+    [[ "$(app_id "$app")" == "$APP_ID" ]] && printf '%s\n' "$app"
+  done
+  return 0
+}
+
+# Anywhere else, only named: a folder there can be one that iCloud or a project of LP's keeps.
+elsewhere() {
+  mdfind "kMDItemCFBundleIdentifier == '$APP_ID'" 2>/dev/null | while IFS= read -r app; do
+    case "$app" in
+      "$APPS"/* | "$KEEP"/* | "$HOME/.Trash"/* | /Volumes/* | "$CASKROOM"/*) ;;
+      *) [[ -d "$app" ]] && printf '%s\n' "$app" ;;
+    esac
   done
   return 0
 }
@@ -163,16 +196,31 @@ add_tap() {
   if "$BREW" commands 2>/dev/null | grep -qx trust; then "$BREW" trust --cask "$CASK" >/dev/null 2>&1 || return 1; fi
 }
 
-check_result() {
-  [[ -d "$APPS/$APP_NAME" ]] || return 1
-  codesign --verify --deep --strict "$APPS/$APP_NAME" 2>/dev/null || return 1
-  [[ "$(app_version "$APPS/$APP_NAME")" == "$(installed_version)" ]] || return 1
-  [[ -z "$(other_apps)" && -z "$(official_records)" ]]
+check_result() { mine_is_there && [[ -z "$(other_apps)" && -z "$(official_records)" ]]; }
+
+# After the new app is in, so that a failed install leaves these where they were.
+put_spares_away() {
+  local app
+  while IFS= read -r app; do
+    [[ -n "$app" ]] || continue
+    say "Putting a set-aside copy in the Trash: ${app#"$HOME/"}"
+    to_trash "$app" || return 1
+    rmdir "$(dirname "$app")" 2>/dev/null
+  done <<<"$(spare_apps)"
+  [[ -z "$(spare_apps)" ]]
+}
+
+brew_install() {
+  mine_is_there && return 0
+  # A record without its app: Homebrew would call it installed and do nothing.
+  if [[ -n "$(installed_version)" ]]; then "$BREW" uninstall --cask --force "$CASK" || return 1; fi
+  "$BREW" install --cask "$CASK"
 }
 
 install_one() {
-  local work log others app token record
-  if [[ -n "$(installed_version)" ]] && check_result; then
+  local work log others app token had
+  had="$(installed_version)"
+  if check_result && [[ -z "$(spare_apps)" ]]; then
     say "DONE: T3 Code (Beta) $(installed_version) is already your only T3 Code, and Homebrew has it as yours. Nothing was changed."
     return 0
   fi
@@ -220,14 +268,20 @@ install_one() {
   done <<<"$(official_records)"
 
   say "Installing it with Homebrew..."
-  if ! "$BREW" install --cask "$CASK" >"$log" 2>&1 || ! check_result; then
+  if ! brew_install >"$log" 2>&1 || ! check_result; then
     tail -5 "$log" >&2
     "$BREW" uninstall --cask --force "$CASK" >/dev/null 2>&1
     put_back "$work" || stop "Homebrew could not install it, and something could not be put back. Everything is in $work."
     stop "Homebrew could not install it. Your data and your apps are as they were."
   fi
-  ln -sfn "$work" "$LATEST"
+  # --undo goes back to before the first run, not to a later repair of it.
+  [[ -n "$had" && -d "$LATEST" ]] || ln -sfn "$work" "$LATEST"
 
+  put_spares_away || stop "T3 Code (Beta) is in, but a set-aside copy could not be moved: $(spare_apps | head -1). Drag it to the Trash."
+
+  while IFS= read -r app; do
+    [[ -n "$app" ]] && say "Left alone: another T3 Code sits in ${app/#"$HOME"/~}."
+  done <<<"$(elsewhere)"
   "$BREW" list --cask t3-code-cli >/dev/null 2>&1 &&
     say "Left alone: Homebrew also has T3 Code's own t3 command (t3-code-cli), which can't open your newer data."
   say 'The first time it opens, macOS asks about "t3code Safe Storage": type your Mac password and choose Always Allow.'
